@@ -6,7 +6,8 @@
     "module": "ESNext",
     "types": [
       "vite/client",
-      "node"
+      "node",
+      "@cloudflare/workers-types"
     ],
     "lib": [
       "ES2022",
