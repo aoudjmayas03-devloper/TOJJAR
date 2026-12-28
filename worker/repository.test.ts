@@ -34,9 +34,11 @@ class FakeD1 {
   last: FakeStatement | null = null;
   deleteChanges = 1;
   batchCalls = 0;
+  batchedSql: string[] = [];
   prepare(sql: string) { return new FakeStatement(this, sql); }
   async batch(statements: FakeStatement[]) {
     this.batchCalls += 1;
+    this.batchedSql = statements.map((statement) => statement.sql);
     return Promise.all(statements.map((statement) => statement.run()));
   }
 }
@@ -83,4 +85,21 @@ test('repository skips empty D1 batches', async () => {
   const repository = new D1Repository(db as unknown as D1Database);
   await repository.putMany([]);
   assert.equal(db.batchCalls, 0);
+});
+
+
+test('repository compare-and-swap writes are guarded inside the same D1 batch', async () => {
+  const db = new FakeD1();
+  const repository = new D1Repository(db as unknown as D1Database);
+  const previous = { id: 'product-1', merchantId: 'merchant-a', stock: 4 };
+  const updated = { id: 'product-1', merchantId: 'merchant-a', stock: 2 };
+  await repository.putMany([
+    { collection: 'products', value: updated, expectedValue: previous },
+    { collection: 'orders', value: { id: 'order-1', merchantId: 'merchant-a' } },
+  ]);
+  assert.equal(db.batchCalls, 1);
+  assert.match(db.batchedSql[0], /^UPDATE app_records SET/);
+  assert.match(db.batchedSql[1], /INSERT INTO transaction_guard.*changes\(\)/);
+  assert.match(db.batchedSql[2], /DELETE FROM transaction_guard/);
+  assert.match(db.batchedSql[3], /^INSERT INTO app_records/);
 });
