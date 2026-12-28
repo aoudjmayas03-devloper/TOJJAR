@@ -523,15 +523,15 @@ const expenseSchema = z.object({
   note: z.string().trim().max(280).optional().default(''),
 });
 
-async function recordMerchantAudit(
-  c: { get(key: 'repository'): D1Repository; get(key: 'auth'): AuthContext },
+function buildMerchantAuditLog(
+  c: { get(key: 'auth'): AuthContext },
   action: string,
   entityType: string,
   entityId: string | null,
   summary: string,
-): Promise<void> {
+): AuditLog {
   const auth = c.get('auth');
-  const log: AuditLog = {
+  return {
     id: 'log-' + crypto.randomUUID(),
     merchantId: auth.merchant.id,
     actorUserId: auth.user.id,
@@ -542,7 +542,16 @@ async function recordMerchantAudit(
     summary,
     createdAt: new Date().toISOString(),
   };
-  await c.get('repository').put('auditLogs', log);
+}
+
+async function recordMerchantAudit(
+  c: { get(key: 'repository'): D1Repository; get(key: 'auth'): AuthContext },
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  summary: string,
+): Promise<void> {
+  await c.get('repository').put('auditLogs', buildMerchantAuditLog(c, action, entityType, entityId, summary));
 }
 
 
@@ -650,12 +659,20 @@ app.post('/api/orders', requireAuth, async (c) => {
       note: parsed.data.source === 'ai_draft' ? 'Confirmed from reviewed AI-assisted draft' : 'Order created manually', eventDate: now }],
     createdAt: now, updatedAt: now,
   };
-  // Persist each tenant-scoped record only after all input/catalog checks have passed.
-  await repository.put('customers', customer);
-  for (const product of changedProducts.values()) await repository.put('products', product);
-  await repository.put('orders', order);
-  await recordMerchantAudit(c, parsed.data.source === 'ai_draft' ? 'ai_draft.confirmed' : 'order.created',
-    'order', order.id, 'Created order ' + order.orderNumber + ' for ' + order.customerName);
+  // Save customer, stock changes, order and audit entry atomically in one D1 batch.
+  const auditLog = buildMerchantAuditLog(
+    c,
+    parsed.data.source === 'ai_draft' ? 'ai_draft.confirmed' : 'order.created',
+    'order',
+    order.id,
+    'Created order ' + order.orderNumber + ' for ' + order.customerName,
+  );
+  await repository.putMany([
+    { collection: 'customers', value: customer },
+    ...Array.from(changedProducts.values(), (product) => ({ collection: 'products', value: product })),
+    { collection: 'orders', value: order },
+    { collection: 'auditLogs', value: auditLog },
+  ]);
   return c.json({ order }, 201);
 });
 
@@ -694,8 +711,11 @@ app.patch('/api/orders/:id', requireAuth, async (c) => {
   if (patch.returnReason !== undefined) order.returnReason = patch.returnReason;
   if (patch.notes !== undefined) order.notes = patch.notes;
   order.updatedAt = now;
-  await repository.put('orders', order);
-  await recordMerchantAudit(c, 'order.updated', 'order', order.id, 'Updated order ' + order.orderNumber);
+  const auditLog = buildMerchantAuditLog(c, 'order.updated', 'order', order.id, 'Updated order ' + order.orderNumber);
+  await repository.putMany([
+    { collection: 'orders', value: order },
+    { collection: 'auditLogs', value: auditLog },
+  ]);
   return c.json({ order });
 });
 
@@ -766,14 +786,17 @@ app.post('/api/storefront/orders', async (c) => {
       note: 'Order placed through TOJJAR customer storefront (Cash on Delivery)', eventDate: now }],
     createdAt: now, updatedAt: now,
   };
-  await repository.put('customers', customer);
-  for (const product of changed.values()) await repository.put('products', product);
-  await repository.put('orders', order);
-  await repository.put('auditLogs', {
+  const auditLog: AuditLog = {
     id: newId('log'), merchantId: merchant.id, actorUserId: null, actorName: 'Storefront',
     action: 'order.created', entityType: 'order', entityId: order.id,
     summary: 'New COD storefront order ' + order.orderNumber, createdAt: now,
-  } satisfies AuditLog);
+  };
+  await repository.putMany([
+    { collection: 'customers', value: customer },
+    ...Array.from(changed.values(), (product) => ({ collection: 'products', value: product })),
+    { collection: 'orders', value: order },
+    { collection: 'auditLogs', value: auditLog },
+  ]);
   return c.json({ orderNumber: order.orderNumber, status: order.status, totalDzd: order.totalDzd,
     deliveryFeeDzd: order.deliveryFeeDzd, customerWilaya: order.customerWilaya }, 201);
 });
