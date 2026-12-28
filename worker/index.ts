@@ -5,8 +5,8 @@ import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
 import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
 import { D1Repository } from './repository';
-import { sanitizeImageUrl } from '../lib/commerce';
-import type { Product, Customer, Order, Expense, AuditLog } from '../src/types';
+import { calculateMerchantProfit, isProductLowStock, sanitizeImageUrl } from '../src/lib/commerce';
+import type { Product, Customer, Order, Expense, AuditLog, DashboardSummary, OrderSource } from '../src/types';
 
 export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
 interface StoredUser {
@@ -425,6 +425,109 @@ async function recordMerchantAudit(
   };
   await c.get('repository').put('auditLogs', log);
 }
+
+
+app.get('/api/dashboard/summary', requireAuth, async (c) => {
+  const merchantId = c.get('auth').merchant.id;
+  const repository = c.get('repository');
+  const merchant = c.get('auth').merchant;
+  const requestedDays = Number(c.req.query('days')) || 30;
+  const periodDays = Math.min(90, Math.max(7, requestedDays));
+  const now = Date.now();
+  const cutoffMs = now - periodDays * 86_400_000;
+  const todayStr = new Date(now).toISOString().slice(0, 10);
+  const [allOrders, allExpenses, allProducts, allCustomers] = await Promise.all([
+    repository.list<Order>('orders', merchantId),
+    repository.list<Expense>('expenses', merchantId),
+    repository.list<Product>('products', merchantId),
+    repository.list<Customer>('customers', merchantId),
+  ]);
+  const periodOrders = allOrders.filter((order) => new Date(order.createdAt).getTime() >= cutoffMs);
+  const periodExpenses = allExpenses.filter((expense) => new Date(expense.expenseDate).getTime() >= cutoffMs);
+  const merchantProducts = allProducts.filter((product) => product.active);
+  const profit = calculateMerchantProfit(periodOrders, periodExpenses);
+
+  const channelMap = new Map<OrderSource, { count: number; revenueDzd: number }>();
+  const wilayaMap = new Map<string, { count: number; revenueDzd: number }>();
+  const productMap = new Map<string, { unitsSold: number; revenueDzd: number; costDzd: number; hasNullCost: boolean }>();
+  for (const order of periodOrders) {
+    const channel = channelMap.get(order.source) ?? { count: 0, revenueDzd: 0 };
+    channel.count += 1;
+    if (order.status === 'delivered') channel.revenueDzd += Math.max(0, order.subtotalDzd - order.discountDzd);
+    channelMap.set(order.source, channel);
+    const wilayaKey = order.customerWilaya || 'Unspecified';
+    const wilaya = wilayaMap.get(wilayaKey) ?? { count: 0, revenueDzd: 0 };
+    wilaya.count += 1;
+    if (order.status === 'delivered') wilaya.revenueDzd += Math.max(0, order.subtotalDzd - order.discountDzd);
+    wilayaMap.set(wilayaKey, wilaya);
+    if (order.status === 'delivered') {
+      for (const item of order.items) {
+        const entry = productMap.get(item.productNameSnapshot) ?? { unitsSold: 0, revenueDzd: 0, costDzd: 0, hasNullCost: false };
+        entry.unitsSold += item.quantity;
+        entry.revenueDzd += item.quantity * item.unitSalePriceDzd;
+        if (item.unitCostSnapshotDzd === null) entry.hasNullCost = true;
+        else entry.costDzd += item.quantity * item.unitCostSnapshotDzd;
+        productMap.set(item.productNameSnapshot, entry);
+      }
+    }
+  }
+
+  const bucketCount = periodDays <= 14 ? periodDays : 12;
+  const stepDays = periodDays / bucketCount;
+  const dailySeries: DashboardSummary['dailySeries'] = [];
+  for (let i = bucketCount - 1; i >= 0; i--) {
+    const endMs = now - i * stepDays * 86_400_000;
+    const startMs = endMs - stepDays * 86_400_000;
+    const labelDate = new Date(endMs);
+    const bucketOrders = periodOrders.filter((order) => {
+      const timestamp = new Date(order.createdAt).getTime();
+      return timestamp >= startMs && timestamp <= endMs;
+    });
+    const bucketExpenses = periodExpenses.filter((expense) => {
+      const timestamp = new Date(expense.expenseDate).getTime();
+      return timestamp >= startMs && timestamp <= endMs;
+    });
+    const bucketProfit = calculateMerchantProfit(bucketOrders, bucketExpenses);
+    dailySeries.push({
+      date: labelDate.toISOString().slice(0, 10),
+      label: `${labelDate.getUTCDate()}/${labelDate.getUTCMonth() + 1}`,
+      revenueDzd: bucketProfit.deliveredRevenueDzd,
+      costsDzd: bucketProfit.totalKnownCostsDzd,
+      profitDzd: bucketProfit.estimatedProfitDzd ?? 0,
+      orders: bucketOrders.length,
+    });
+  }
+
+  const summary: DashboardSummary = {
+    isDemo: merchant.isDemo,
+    periodDays,
+    ordersToday: allOrders.filter((order) => order.createdAt.slice(0, 10) === todayStr).length,
+    ordersPending: periodOrders.filter((order) => ['draft', 'to_confirm', 'confirmed', 'preparing', 'shipped'].includes(order.status)).length,
+    ordersDelivered: periodOrders.filter((order) => order.status === 'delivered').length,
+    ordersCancelledOrReturned: periodOrders.filter((order) => ['cancelled', 'returned'].includes(order.status)).length,
+    lowStockProducts: merchantProducts.filter(isProductLowStock).length,
+    totalProducts: merchantProducts.length,
+    totalCustomers: allCustomers.length,
+    deliveredRevenueDzd: profit.deliveredRevenueDzd,
+    pendingRevenueDzd: profit.pendingRevenueDzd,
+    knownProductCostsDzd: profit.knownProductCostsDzd,
+    totalExpensesDzd: profit.totalExpensesDzd,
+    sellerShippingCostsDzd: profit.sellerShippingCostsDzd,
+    estimatedProfitDzd: profit.estimatedProfitDzd,
+    hasIncompleteCostData: profit.hasIncompleteCostData,
+    missingCostReasons: profit.missingCostReasons,
+    channelBreakdown: Array.from(channelMap.entries()).map(([source, value]) => ({ source, ...value })).sort((a, b) => b.count - a.count),
+    wilayaBreakdown: Array.from(wilayaMap.entries()).map(([wilaya, value]) => ({ wilaya, ...value })).sort((a, b) => b.count - a.count).slice(0, 6),
+    dailySeries,
+    topProducts: Array.from(productMap.entries()).map(([productName, value]) => ({
+      productName,
+      unitsSold: value.unitsSold,
+      revenueDzd: value.revenueDzd,
+      marginDzd: value.hasNullCost ? null : value.revenueDzd - value.costDzd,
+    })).sort((a, b) => b.revenueDzd - a.revenueDzd).slice(0, 5),
+  };
+  return c.json(summary);
+});
 
 app.get('/api/expenses', requireAuth, async (c) => {
   const expenses = await c.get('repository').list<Expense>('expenses', c.get('auth').merchant.id);
