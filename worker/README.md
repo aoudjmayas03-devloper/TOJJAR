@@ -17,6 +17,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Dashboard summary, merchant product CRUD, expense CRUD, customer/activity reads, and tenant-scoped order list/detail.
 - Tenant-scoped order creation and status updates, including order transition validation, delivery event history, customer upsert, catalog cost snapshots, and stock checks.
 - Public storefront catalog with purchase-cost fields removed, rate-limited COD order submission, server-side price/stock validation, and phone-verified order tracking.
+- Authenticated `POST /api/ai/order-draft` using Gemini 2.5 Flash through the Workers-compatible REST API; drafts are normalized, stored per merchant in D1, and audited.
 - Merchant profile read/update and merchant-scoped JSON data export.
 - Dashboard summary with period KPIs, profit estimates, channel and wilaya breakdowns, daily series, and top products.
 
@@ -24,8 +25,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 
 - Import existing production merchant data into D1 (the demo workspace is now seeded on first demo login).
 - Compatibility or reset plan for legacy Express scrypt password hashes.
-- Demo login, password-reset delivery, and account verification workflows.
-- AI order-draft extraction (requires a configured Gemini secret).
+- Password-reset delivery and account verification workflows.
+- Full Worker integration and end-to-end tests for all commerce flows; AI route tests currently cover authentication, input validation, missing-secret handling, Gemini response normalization, and D1 persistence.
 - Full Worker integration and end-to-end tests. Automated D1 repository tenant-scoping tests have been added; they do not replace route-level integration tests.
 
 Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
@@ -36,7 +37,8 @@ Unmigrated API routes deliberately return HTTP 501. The old Express API is not s
 2. The initial schema and runtime tables are in `migrations/0001_initial.sql` and `migrations/0002_cloudflare_runtime.sql`.
 3. The D1 UUID and `APP_ORIGIN` are configured in `wrangler.toml` for the intended production domain. Confirm that the domain is active and routed to this Worker before production deployment.
 4. Run `npm run preflight:cloudflare`, then apply migrations with `npx wrangler d1 migrations apply tojjar-db --remote`.
-5. Never commit secrets. Gemini credentials are not needed until the AI Worker route is migrated.
+5. Add the Gemini key as a Worker secret: `npx wrangler secret put GEMINI_API_KEY` (paste the key only into the Wrangler prompt; never commit it).
+6. For local development, place `GEMINI_API_KEY=...` in `.dev.vars` (this file must remain untracked).
 
 ## Commands
 
