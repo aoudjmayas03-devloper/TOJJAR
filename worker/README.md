@@ -25,11 +25,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Import demo tenant and existing merchant data into D1.
 - Compatibility or reset plan for legacy Express scrypt password hashes.
 - Demo login, password-reset delivery, and account verification workflows.
-- Demo login and demo data import.
 - AI order-draft extraction (requires a configured Gemini secret).
-- Password-reset delivery and account verification workflows.
-- Full Worker integration and end-to-end tests; current added automated coverage includes D1 repository tenant-scoping checks.
-- Worker integration tests, tenant-isolation tests, and end-to-end tests.
+- Full Worker integration and end-to-end tests. Automated D1 repository tenant-scoping tests have been added; they do not replace route-level integration tests.
 
 Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
 
