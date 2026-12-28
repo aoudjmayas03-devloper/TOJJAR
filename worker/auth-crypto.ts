@@ -1,3 +1,5 @@
+import { scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+
 const PBKDF2_ITERATIONS = 310_000;
 
 function toHex(bytes: Uint8Array): string {
@@ -27,6 +29,28 @@ async function derivePassword(password: string, salt: Uint8Array, iterations: nu
   return new Uint8Array(bits);
 }
 
+function verifyLegacyScrypt(password: string, stored: string): Promise<boolean> {
+  const [salt, hash, ...extra] = stored.split(':');
+  if (extra.length > 0 || !/^[0-9a-f]{32}$/i.test(salt ?? '') || !/^[0-9a-f]{128}$/i.test(hash ?? '')) {
+    return Promise.resolve(false);
+  }
+  const expected = fromHex(hash);
+  return new Promise((resolve) => {
+    // This matches the legacy Express store: scrypt(password, hexSaltString, 64).
+    scryptCallback(password, salt, 64, (error, derived) => {
+      if (error || derived.length !== expected.length) {
+        resolve(false);
+        return;
+      }
+      resolve(timingSafeEqual(derived, expected));
+    });
+  });
+}
+
+export function isLegacyScryptHash(stored: string): boolean {
+  return /^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(stored);
+}
+
 export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const derived = await derivePassword(password, salt, PBKDF2_ITERATIONS);
@@ -34,6 +58,7 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (isLegacyScryptHash(stored)) return verifyLegacyScrypt(password, stored);
   const [scheme, iterationText, saltHex, expectedHex] = stored.split('$');
   const iterations = Number(iterationText);
   if (scheme !== 'pbkdf2-sha256' || !Number.isInteger(iterations) || iterations < 100_000 || iterations > 1_000_000) {
