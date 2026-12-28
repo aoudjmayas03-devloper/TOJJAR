@@ -5,8 +5,8 @@ import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
 import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
 import { D1Repository } from './repository';
-import { calculateMerchantProfit, isProductLowStock, sanitizeImageUrl } from '../src/lib/commerce';
-import type { Product, Customer, Order, Expense, AuditLog, DashboardSummary, OrderSource } from '../src/types';
+import { calculateMerchantProfit, calculateOrderTotals, canTransitionOrderStatus, isProductLowStock, sanitizeImageUrl } from '../src/lib/commerce';
+import type { Product, Customer, Order, OrderItem, Expense, AuditLog, DashboardSummary, OrderSource, OrderStatus, PaymentStatus, DeliveryStatus } from '../src/types';
 
 export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
 interface StoredUser {
@@ -438,6 +438,255 @@ async function recordMerchantAudit(
   await c.get('repository').put('auditLogs', log);
 }
 
+
+
+
+const createOrderSchema = z.object({
+  customerName: z.string().trim().min(2).max(100),
+  customerPhone: z.string().trim().min(6).max(30),
+  customerWilaya: z.string().trim().min(2).max(60),
+  customerCommune: z.string().trim().max(80).optional().default(''),
+  customerAddress: z.string().trim().max(240).optional().default(''),
+  source: z.enum(['instagram','facebook','whatsapp','storefront','manual','ai_draft']).default('manual'),
+  discountDzd: z.number().int().min(0).max(10_000_000).optional().default(0),
+  deliveryFeeDzd: z.number().int().min(0).max(50_000).optional(),
+  sellerShippingCostDzd: z.number().int().min(0).max(50_000).nullable().optional(),
+  carrier: z.string().trim().max(80).optional().default(''),
+  trackingCode: z.string().trim().max(80).optional().default(''),
+  notes: z.string().trim().max(600).optional().default(''),
+  aiDraftId: z.string().optional(),
+  items: z.array(z.object({
+    productId: z.string().nullable().optional(),
+    productVariantId: z.string().nullable().optional(),
+    productNameSnapshot: z.string().trim().min(1).max(140),
+    variantLabelSnapshot: z.string().trim().max(80).optional().default(''),
+    quantity: z.number().int().min(1).max(500),
+    unitSalePriceDzd: z.number().int().min(0).max(10_000_000),
+    unitCostSnapshotDzd: z.number().int().min(0).max(10_000_000).nullable().optional(),
+  })).min(1).max(30),
+});
+const updateOrderSchema = z.object({
+  status: z.enum(['draft','to_confirm','confirmed','preparing','shipped','delivered','cancelled','returned']).optional(),
+  paymentStatus: z.enum(['pending_cod','paid','refunded','unpaid']).optional(),
+  deliveryStatus: z.enum(['pending','in_transit','delivered','failed','returned']).optional(),
+  carrier: z.string().trim().max(80).optional(),
+  trackingCode: z.string().trim().max(80).optional(),
+  sellerShippingCostDzd: z.number().int().min(0).max(50_000).nullable().optional(),
+  returnReason: z.string().trim().max(300).optional(),
+  notes: z.string().trim().max(600).optional(),
+  eventNote: z.string().trim().max(240).optional(),
+});
+function orderStatusEffects(status: OrderStatus, payment: PaymentStatus, delivery: DeliveryStatus) {
+  if (status === 'delivered') return { paymentStatus: 'paid' as const, deliveryStatus: 'delivered' as const };
+  if (status === 'returned') return { paymentStatus: payment === 'paid' ? 'refunded' as const : 'unpaid' as const, deliveryStatus: 'returned' as const };
+  if (status === 'cancelled') return { paymentStatus: 'unpaid' as const, deliveryStatus: 'failed' as const };
+  if (status === 'shipped') return { paymentStatus: 'pending_cod' as const, deliveryStatus: 'in_transit' as const };
+  return { paymentStatus: payment, deliveryStatus: delivery };
+}
+function newId(prefix: string) { return prefix + '-' + crypto.randomUUID(); }
+
+app.post('/api/orders', requireAuth, async (c) => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = createOrderSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid order details. Check customer, phone, wilaya, and items.' }, 400);
+  const auth = c.get('auth');
+  const repository = c.get('repository');
+  const merchantId = auth.merchant.id;
+  const normalizedItems: OrderItem[] = [];
+  const changedProducts = new Map<string, Product>();
+  for (const input of parsed.data.items) {
+    let product: Product | null = null;
+    if (input.productId) {
+      product = await repository.get<Product>('products', input.productId);
+      if (!product || product.merchantId !== merchantId) return c.json({ error: 'Selected product not found.' }, 400);
+    }
+    let variantLabel = input.variantLabelSnapshot;
+    let cost = input.unitCostSnapshotDzd ?? product?.purchaseCostDzd ?? null;
+    if (product && input.productVariantId) {
+      const variant = product.variants.find((v) => v.id === input.productVariantId);
+      if (!variant) return c.json({ error: 'Selected product variant not found.' }, 400);
+      if (variant.stockQuantity < input.quantity) return c.json({ error: 'Insufficient stock for ' + product.name + '.' }, 409);
+      variant.stockQuantity -= input.quantity;
+      variantLabel = variant.size + ' / ' + variant.color;
+      changedProducts.set(product.id, product);
+    }
+    normalizedItems.push({
+      id: newId('oi'), productId: product?.id ?? null, productVariantId: input.productVariantId ?? null,
+      productNameSnapshot: product?.name ?? input.productNameSnapshot, variantLabelSnapshot: variantLabel,
+      quantity: input.quantity, unitSalePriceDzd: input.unitSalePriceDzd, unitCostSnapshotDzd: cost,
+    });
+  }
+  const deliveryFee = parsed.data.deliveryFeeDzd ?? auth.merchant.defaultDeliveryFeeDzd;
+  const totals = calculateOrderTotals(normalizedItems, parsed.data.discountDzd, deliveryFee);
+  const customers = await repository.list<Customer>('customers', merchantId);
+  const phoneKey = parsed.data.customerPhone.replace(/\s+/g, '');
+  let customer = customers.find((item) => item.phone.replace(/\s+/g, '') === phoneKey);
+  const now = new Date().toISOString();
+  if (!customer) {
+    customer = {
+      id: newId('cust'), merchantId, name: parsed.data.customerName, phone: parsed.data.customerPhone,
+      wilaya: parsed.data.customerWilaya, commune: parsed.data.customerCommune,
+      address: parsed.data.customerAddress, createdAt: now,
+    };
+  }
+  const order: Order = {
+    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8), merchantId, customerId: customer.id,
+    customerName: parsed.data.customerName, customerPhone: parsed.data.customerPhone,
+    customerWilaya: parsed.data.customerWilaya, customerCommune: parsed.data.customerCommune,
+    customerAddress: parsed.data.customerAddress, source: parsed.data.source, status: 'to_confirm',
+    paymentStatus: 'pending_cod', deliveryStatus: 'pending', ...totals,
+    sellerShippingCostDzd: parsed.data.sellerShippingCostDzd !== undefined ? parsed.data.sellerShippingCostDzd : deliveryFee,
+    carrier: parsed.data.carrier, trackingCode: parsed.data.trackingCode, returnReason: '', notes: parsed.data.notes,
+    items: normalizedItems,
+    deliveryEvents: [{ id: newId('de'), status: 'to_confirm', carrier: parsed.data.carrier, trackingCode: parsed.data.trackingCode,
+      note: parsed.data.source === 'ai_draft' ? 'Confirmed from reviewed AI-assisted draft' : 'Order created manually', eventDate: now }],
+    createdAt: now, updatedAt: now,
+  };
+  // Persist each tenant-scoped record only after all input/catalog checks have passed.
+  await repository.put('customers', customer);
+  for (const product of changedProducts.values()) await repository.put('products', product);
+  await repository.put('orders', order);
+  await recordMerchantAudit(c, parsed.data.source === 'ai_draft' ? 'ai_draft.confirmed' : 'order.created',
+    'order', order.id, 'Created order ' + order.orderNumber + ' for ' + order.customerName);
+  return c.json({ order }, 201);
+});
+
+app.patch('/api/orders/:id', requireAuth, async (c) => {
+  const auth = c.get('auth');
+  const repository = c.get('repository');
+  const order = await repository.get<Order>('orders', c.req.param('id'));
+  if (!order || order.merchantId !== auth.merchant.id) return c.json({ error: 'Order not found.' }, 404);
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = updateOrderSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid order update payload.' }, 400);
+  const patch = parsed.data;
+  const now = new Date().toISOString();
+  if (patch.status && patch.status !== order.status) {
+    if (!canTransitionOrderStatus(order.status, patch.status)) {
+      return c.json({ error: 'This order status transition is not allowed.' }, 409);
+    }
+    order.status = patch.status;
+    const derived = orderStatusEffects(order.status, patch.paymentStatus ?? order.paymentStatus, patch.deliveryStatus ?? order.deliveryStatus);
+    order.paymentStatus = patch.paymentStatus ?? derived.paymentStatus;
+    order.deliveryStatus = patch.deliveryStatus ?? derived.deliveryStatus;
+    order.deliveryEvents.push({
+      id: newId('de'), status: order.status, carrier: patch.carrier ?? order.carrier,
+      trackingCode: patch.trackingCode ?? order.trackingCode,
+      note: patch.eventNote || (order.status === 'returned' && patch.returnReason ? 'Returned: ' + patch.returnReason : 'Status updated to ' + order.status.replace('_',' ')),
+      eventDate: now,
+    });
+  } else {
+    if (patch.paymentStatus) order.paymentStatus = patch.paymentStatus;
+    if (patch.deliveryStatus) order.deliveryStatus = patch.deliveryStatus;
+  }
+  if (patch.carrier !== undefined) order.carrier = patch.carrier;
+  if (patch.trackingCode !== undefined) order.trackingCode = patch.trackingCode;
+  if (patch.sellerShippingCostDzd !== undefined) order.sellerShippingCostDzd = patch.sellerShippingCostDzd;
+  if (patch.returnReason !== undefined) order.returnReason = patch.returnReason;
+  if (patch.notes !== undefined) order.notes = patch.notes;
+  order.updatedAt = now;
+  await repository.put('orders', order);
+  await recordMerchantAudit(c, 'order.updated', 'order', order.id, 'Updated order ' + order.orderNumber);
+  return c.json({ order });
+});
+
+app.get('/api/storefront/products', async (c) => {
+  const repository = c.get('repository');
+  const merchants = await repository.list<MerchantProfile>('merchants');
+  const merchant = merchants.find((m) => m.isDemo && m.storefrontEnabled) ?? merchants.find((m) => m.storefrontEnabled);
+  if (!merchant) return c.json({ merchant: null, products: [] });
+  const products = (await repository.list<Product>('products', merchant.id))
+    .filter((p) => p.active)
+    .map(({ purchaseCostDzd: _cost, ...product }) => product);
+  return c.json({
+    merchant: { id: merchant.id, businessName: merchant.businessName, storeSlug: merchant.storeSlug,
+      storeTagline: merchant.storeTagline, defaultDeliveryFeeDzd: merchant.defaultDeliveryFeeDzd, isDemo: merchant.isDemo },
+    products,
+  });
+});
+
+app.post('/api/storefront/orders', async (c) => {
+  if (!(await checkRateLimit(c, 'store-order', 20, 60_000))) return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const schema = z.object({
+    merchantId: z.string().min(1), customerName: z.string().trim().min(2).max(100),
+    customerPhone: z.string().trim().min(6).max(30), customerWilaya: z.string().trim().min(2).max(60),
+    customerCommune: z.string().trim().max(80).optional().default(''),
+    customerAddress: z.string().trim().min(4).max(240), notes: z.string().trim().max(400).optional().default(''),
+    items: z.array(z.object({ productId: z.string().min(1), productVariantId: z.string().min(1), quantity: z.number().int().min(1).max(20) })).min(1).max(15),
+  });
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Please check your delivery details and cart items.' }, 400);
+  const repository = c.get('repository');
+  const merchant = await repository.get<MerchantProfile>('merchants', parsed.data.merchantId);
+  if (!merchant || !merchant.storefrontEnabled) return c.json({ error: 'Storefront not found or currently unavailable.' }, 404);
+  const allProducts = await repository.list<Product>('products', merchant.id);
+  const orderItems: OrderItem[] = [];
+  const changed = new Map<string, Product>();
+  for (const requested of parsed.data.items) {
+    const product = allProducts.find((p) => p.id === requested.productId && p.active);
+    if (!product) return c.json({ error: 'One of the selected items is no longer available.' }, 400);
+    const variant = product.variants.find((v) => v.id === requested.productVariantId);
+    if (!variant) return c.json({ error: 'Selected product variant not found.' }, 400);
+    if (variant.stockQuantity < requested.quantity) return c.json({ error: 'Insufficient stock for ' + product.name + '.' }, 409);
+    variant.stockQuantity -= requested.quantity;
+    changed.set(product.id, product);
+    orderItems.push({
+      id: newId('oi'), productId: product.id, productVariantId: variant.id,
+      productNameSnapshot: product.name, variantLabelSnapshot: variant.size + ' / ' + variant.color,
+      quantity: requested.quantity, unitSalePriceDzd: product.salePriceDzd, unitCostSnapshotDzd: product.purchaseCostDzd,
+    });
+  }
+  const customers = await repository.list<Customer>('customers', merchant.id);
+  const phoneKey = parsed.data.customerPhone.replace(/\s+/g, '');
+  let customer = customers.find((item) => item.phone.replace(/\s+/g, '') === phoneKey);
+  const now = new Date().toISOString();
+  if (!customer) customer = {
+    id: newId('cust'), merchantId: merchant.id, name: parsed.data.customerName, phone: parsed.data.customerPhone,
+    wilaya: parsed.data.customerWilaya, commune: parsed.data.customerCommune, address: parsed.data.customerAddress, createdAt: now,
+  };
+  const totals = calculateOrderTotals(orderItems, 0, merchant.defaultDeliveryFeeDzd);
+  const order: Order = {
+    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8), merchantId: merchant.id, customerId: customer.id,
+    customerName: parsed.data.customerName, customerPhone: parsed.data.customerPhone, customerWilaya: parsed.data.customerWilaya,
+    customerCommune: parsed.data.customerCommune, customerAddress: parsed.data.customerAddress, source: 'storefront',
+    status: 'to_confirm', paymentStatus: 'pending_cod', deliveryStatus: 'pending', ...totals,
+    sellerShippingCostDzd: merchant.defaultDeliveryFeeDzd, carrier: '', trackingCode: '', returnReason: '', notes: parsed.data.notes,
+    items: orderItems, deliveryEvents: [{ id: newId('de'), status: 'to_confirm', carrier: '', trackingCode: '',
+      note: 'Order placed through TOJJAR customer storefront (Cash on Delivery)', eventDate: now }],
+    createdAt: now, updatedAt: now,
+  };
+  await repository.put('customers', customer);
+  for (const product of changed.values()) await repository.put('products', product);
+  await repository.put('orders', order);
+  await repository.put('auditLogs', {
+    id: newId('log'), merchantId: merchant.id, actorUserId: null, actorName: 'Storefront',
+    action: 'order.created', entityType: 'order', entityId: order.id,
+    summary: 'New COD storefront order ' + order.orderNumber, createdAt: now,
+  } satisfies AuditLog);
+  return c.json({ orderNumber: order.orderNumber, status: order.status, totalDzd: order.totalDzd,
+    deliveryFeeDzd: order.deliveryFeeDzd, customerWilaya: order.customerWilaya }, 201);
+});
+
+app.get('/api/storefront/track/:orderNumber', async (c) => {
+  if (!(await checkRateLimit(c, 'storefront-track', 30, 60_000))) return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  const number = c.req.param('orderNumber').trim().toUpperCase();
+  const phone = (c.req.query('phone') ?? '').replace(/\s+/g, '');
+  if (!number || phone.length < 4) return c.json({ error: 'Provide both order number and phone digits to track.' }, 400);
+  const orders = await c.get('repository').list<Order>('orders');
+  const order = orders.find((item) => item.orderNumber.toUpperCase() === number &&
+    item.customerPhone.replace(/\s+/g, '').endsWith(phone.slice(-6)));
+  if (!order) return c.json({ error: 'No matching order found. Verify the order number and phone.' }, 404);
+  return c.json({
+    orderNumber: order.orderNumber, status: order.status, deliveryStatus: order.deliveryStatus,
+    carrier: order.carrier, trackingCode: order.trackingCode, totalDzd: order.totalDzd,
+    wilaya: order.customerWilaya, createdAt: order.createdAt,
+    events: order.deliveryEvents.map((event) => ({ status: event.status, note: event.note, eventDate: event.eventDate })),
+  });
+});
 
 
 app.get('/api/orders', requireAuth, async (c) => {
