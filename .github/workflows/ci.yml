@@ -2,9 +2,10 @@ name: TOJJAR checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, cloudflare-native]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
