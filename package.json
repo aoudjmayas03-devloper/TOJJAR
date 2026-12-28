@@ -14,7 +14,9 @@
     "test": "tsx --test commerce.test.ts",
     "dev:cloudflare": "wrangler dev",
     "build:cloudflare": "vite build",
-    "deploy:cloudflare": "npm run build:cloudflare && wrangler deploy"
+    "deploy:cloudflare": "npm run preflight:cloudflare && npm run build:cloudflare && wrangler deploy",
+    "preflight:cloudflare": "node scripts/check-cloudflare-config.mjs",
+    "preflight:cloudflare:ci": "node scripts/check-cloudflare-config.mjs --allow-placeholders"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
