@@ -16,14 +16,14 @@ if (!inputPath) {
   console.error('Usage: node scripts/prepare-d1-import.mjs <tojjar-store.json> [output.sql]');
   process.exit(2);
 }
-const fail = (message) => { console.error(\`Import preparation stopped: \${message}\`); process.exit(1); };
+const fail = (message) => { console.error(`Import preparation stopped: \${message}`); process.exit(1); };
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const arrays = ['plans','merchants','users','products','customers','orders','expenses','aiDrafts','auditLogs','contacts'];
 let state;
 try { state = JSON.parse(fs.readFileSync(path.resolve(inputPath), 'utf8')); }
-catch (error) { fail(\`Cannot read valid JSON input (\${error.message}).\`); }
+catch (error) { fail(`Cannot read valid JSON input (\${error.message}).`); }
 if (!isObject(state)) fail('The JSON root must be an object.');
-for (const key of arrays) if (!Array.isArray(state[key])) fail(\`Missing or invalid array: \${key}.\`);
+for (const key of arrays) if (!Array.isArray(state[key])) fail(`Missing or invalid array: \${key}.`);
 
 const merchants = state.merchants.filter((m) => m && m.isDemo !== true);
 const merchantIds = new Set(merchants.map((m) => m.id));
@@ -44,7 +44,7 @@ const plans = state.plans.filter(isObject);
 const unique = (values, label) => {
   const seen = new Set();
   for (const value of values) {
-    if (seen.has(value)) fail(\`Duplicate \${label}: \${value}.\`);
+    if (seen.has(value)) fail(`Duplicate \${label}: \${value}.`);
     seen.add(value);
   }
 };
@@ -57,27 +57,27 @@ const merchantById = new Map(merchants.map(m => [m.id, m]));
 const customerById = new Map(customers.map(c => [c.id, c]));
 const productById = new Map(products.map(p => [p.id, p]));
 for (const user of users) {
-  if (!merchantById.has(user.merchantId)) fail(\`User \${user.id} references a missing merchant.\`);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email || '')) fail(\`User \${user.id} has an invalid email.\`);
+  if (!merchantById.has(user.merchantId)) fail(`User \${user.id} references a missing merchant.`);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user.email || '')) fail(`User \${user.id} has an invalid email.`);
   if (typeof user.passwordHash !== 'string' ||
       !(/^[0-9a-f]{32}:[0-9a-f]{128}$/i.test(user.passwordHash) ||
         /^pbkdf2-sha256\$\d+\$[0-9a-f]{32}\$[0-9a-f]{64}$/i.test(user.passwordHash))) {
-    fail(\`User \${user.id} has an unsupported password hash; refusing to import credentials.\`);
+    fail(`User \${user.id} has an unsupported password hash; refusing to import credentials.`);
   }
 }
 for (const [key, rows] of Object.entries({products,customers,orders,expenses,aiDrafts,auditLogs})) {
-  for (const row of rows) if (!merchantById.has(row.merchantId)) fail(\`\${key} record \${row.id} references a missing merchant.\`);
+  for (const row of rows) if (!merchantById.has(row.merchantId)) fail(`\${key} record \${row.id} references a missing merchant.`);
 }
 for (const order of orders) {
   const customer = customerById.get(order.customerId);
   if (!customer || customer.merchantId !== order.merchantId) {
-    fail(\`Order \${order.id} references a missing or cross-merchant customer.\`);
+    fail(`Order \${order.id} references a missing or cross-merchant customer.`);
   }
   for (const item of order.items || []) {
     if (item.productId) {
       const product = productById.get(item.productId);
       if (!product || product.merchantId !== order.merchantId) {
-        fail(\`Order \${order.id} references a missing or cross-merchant product.\`);
+        fail(`Order \${order.id} references a missing or cross-merchant product.`);
       }
     }
   }
@@ -93,7 +93,7 @@ const statements = [];
 const addRecord = (collection, row) => {
   const merchantId = typeof row.merchantId === 'string' ? row.merchantId : null;
   statements.push(
-    \`INSERT INTO app_records (collection,id,merchant_id,payload,created_at,updated_at) VALUES (\${sqlString(collection)},\${sqlString(row.id)},\${merchantId === null ? 'NULL' : sqlString(merchantId)},\${jsonSql(row)},\${sqlString(iso(row.createdAt))},\${sqlString(iso(row.updatedAt || row.createdAt))});\`
+    `INSERT INTO app_records (collection,id,merchant_id,payload,created_at,updated_at) VALUES (\${sqlString(collection)},\${sqlString(row.id)},\${merchantId === null ? 'NULL' : sqlString(merchantId)},\${jsonSql(row)},\${sqlString(iso(row.createdAt))},\${sqlString(iso(row.updatedAt || row.createdAt))});`
   );
 };
 for (const row of plans) addRecord('plans', row);
@@ -101,7 +101,7 @@ for (const row of merchants) addRecord('merchants', row);
 for (const row of users) {
   addRecord('users', row);
   statements.push(
-    \`INSERT INTO auth_users (email,user_id,merchant_id,password_hash,status) VALUES (\${sqlString(row.email.toLowerCase())},\${sqlString(row.id)},\${sqlString(row.merchantId)},\${sqlString(row.passwordHash)},\${sqlString(row.status || 'active')});\`
+    `INSERT INTO auth_users (email,user_id,merchant_id,password_hash,status) VALUES (\${sqlString(row.email.toLowerCase())},\${sqlString(row.id)},\${sqlString(row.merchantId)},\${sqlString(row.passwordHash)},\${sqlString(row.status || 'active')});`
   );
 }
 for (const [collection, rows] of Object.entries({products,customers,orders,expenses,aiDrafts,auditLogs,contacts})) {
@@ -122,9 +122,9 @@ const header = [
 try {
   fs.writeFileSync(path.resolve(outputPath), header + statements.join('\n') + '\n', {encoding:'utf8', flag:'wx', mode:0o600});
 } catch (error) {
-  fail(\`Cannot create output file (it may already exist; choose a new path): \${error.message}\`);
+  fail(`Cannot create output file (it may already exist; choose a new path): \${error.message}`);
 }
 console.log('Private D1 import SQL prepared. No network connection or database changes were made.');
 console.log(JSON.stringify(counts, null, 2));
-console.log(\`Output: \${path.resolve(outputPath)}\`);
+console.log(`Output: \${path.resolve(outputPath)}`);
 console.log('Review counts and SQL before applying it to a confirmed test database.');
