@@ -37,3 +37,5 @@ jobs:
         run: npx wrangler d1 execute tojjar-db --local --command="PRAGMA foreign_key_check;"
       - name: Cloudflare frontend build
         run: npm run build:cloudflare
+      - name: Bundle and validate Cloudflare Worker (dry run)
+        run: npx wrangler deploy --dry-run
