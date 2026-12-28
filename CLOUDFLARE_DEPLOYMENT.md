@@ -1,0 +1,55 @@
+# TOJJAR — Cloudflare deployment preparation
+
+This project is being prepared for one Cloudflare Worker serving both the Vite frontend assets and the Hono API, with Cloudflare D1 as the database.
+
+**Do not deploy this branch to production yet.** The Worker API is only partially migrated. In particular, the demo-login endpoint, storefront checkout/tracking, order creation/update, AI order extraction, settings, and data import are still pending. The existing Express application and `main` branch remain the reference until route parity and migration tests are complete.
+
+## What has been prepared
+
+- `wrangler.toml` defines the Worker, static assets, and D1 binding.
+- `migrations/0001_initial.sql` is the initial normalized SQLite schema.
+- `migrations/0002_cloudflare_runtime.sql` adds the D1 document store, auth/session tables, and rate-limit storage.
+- `scripts/check-cloudflare-config.mjs` blocks deployment when the D1 ID or public origin is still a placeholder.
+- GitHub Actions runs the placeholder-tolerant configuration check so CI can validate the repository without access to the user's Cloudflare account.
+
+## One-time Cloudflare account setup
+
+Do these steps only when the Cloudflare account owner is ready:
+
+1. Sign in to the Cloudflare dashboard and open **Workers & Pages**.
+2. Create or select the account that will own TOJJAR.
+3. From a trusted terminal, authenticate Wrangler with `npx wrangler login`.
+4. Create the D1 database: `npx wrangler d1 create tojjar-db`.
+5. Copy the returned database UUID into `database_id` in `wrangler.toml`. Do not use the database name in place of the UUID.
+6. Set `APP_ORIGIN` in `wrangler.toml` to the exact HTTPS origin that will serve the frontend (no trailing path).
+7. Verify local configuration with `npm run preflight:cloudflare`.
+8. Apply the schema only after confirming the target database is the intended TOJJAR database: `npx wrangler d1 migrations apply tojjar-db --remote`.
+9. Check migration state with `npx wrangler d1 migrations list tojjar-db --remote`.
+
+## Deployment gate
+
+The deployment command is deliberately guarded:
+
+```bash
+npm run deploy:cloudflare
+```
+
+It first checks that a real D1 UUID and HTTPS `APP_ORIGIN` are configured, then builds the frontend assets, and only then invokes Wrangler deployment.
+
+Do not run it until all of the following are true:
+
+- All frontend-used API routes have been ported and tested on the Worker.
+- Demo login and legacy account migration are resolved.
+- Existing merchant and demo data have been imported and verified.
+- Order, storefront, tracking, AI, settings, and export workflows have end-to-end tests.
+- D1 migrations have been reviewed and applied to the intended database.
+- Authentication and tenant-isolation tests pass.
+- The owner has reviewed the Cloudflare account, domain, and billing settings.
+
+## Secrets
+
+Never commit API keys, account tokens, or `.dev.vars`. Add secrets only when a migrated route actually needs them, using Wrangler's secret management. The Gemini secret is not required for the current partially migrated Worker because AI order extraction has not yet been ported.
+
+## CI behavior
+
+GitHub Actions uses `npm run preflight:cloudflare:ci`, which verifies that the config keys and migration files exist while allowing deployment placeholders. This is a repository check, not proof that a Cloudflare account, D1 database, or production deployment is ready.
