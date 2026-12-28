@@ -2,7 +2,7 @@
 
 This project is being prepared for one Cloudflare Worker serving both the Vite frontend assets and the Hono API, with Cloudflare D1 as the database.
 
-**Do not deploy this branch to production yet.** The Worker API is only partially migrated. In particular, password reset/verification delivery, legacy account migration, complete route-parity verification, and data import remain pending. Related order, product-stock, customer, and audit writes now use one D1 batch; stock changes use compare-and-swap guards so a concurrent inventory change aborts the whole batch rather than silently overwriting the latest stock. Profile settings and export routes are implemented, but still require end-to-end validation. The existing Express application and `main` branch remain the reference until route parity and migration tests are complete.
+**Do not deploy this branch to production yet.** The Worker API is only partially migrated. In particular, password reset/verification delivery, complete route-parity verification, and production data import remain pending. Legacy Express scrypt hashes can now be verified and upgraded to PBKDF2 at first successful login, provided the legacy user and auth rows are imported consistently into D1. Related order, product-stock, customer, and audit writes now use one D1 batch; stock changes use compare-and-swap guards so a concurrent inventory change aborts the whole batch rather than silently overwriting the latest stock. Profile settings and export routes are implemented, but still require end-to-end validation. The existing Express application and `main` branch remain the reference until route parity and migration tests are complete.
 
 ## What has been prepared
 
@@ -40,7 +40,7 @@ It first checks that a real D1 UUID and HTTPS `APP_ORIGIN` are configured, then 
 Do not run it until all of the following are true:
 
 - All frontend-used API routes have been inventoried, ported, and tested on the Worker; any intentionally unsupported route has an explicit product decision.
-- Demo login and legacy account migration are resolved.
+- Demo login and legacy account import are resolved; the Worker now supports first-login scrypt-to-PBKDF2 upgrade for imported legacy accounts.
 - Existing merchant and demo data have been imported and verified.
 - Order, storefront, tracking, AI, settings, and export workflows have end-to-end tests. Order persistence now batches related records transactionally and rejects stale stock writes; this still requires an integration test against a real D1 database before launch. AI route tests currently use a mocked Gemini response; verify the real secret and live API in a non-production environment before launch.
 - D1 migrations have been reviewed and applied to the intended database.
