@@ -44,6 +44,26 @@ const isProduction = process.env.NODE_ENV === 'production';
 // Basic hardening headers without breaking AI Studio preview iframe framing.
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+// Cross-origin API access for the Cloudflare Pages frontend.
+const allowedOrigins = (process.env.APP_ORIGIN || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
+
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  if (origin && allowedOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+  }
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+  return next();
+});
+
 app.use(express.json({ limit: '512kb' }));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');

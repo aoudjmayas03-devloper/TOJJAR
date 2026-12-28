@@ -32,7 +32,8 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
 
-  const res = await fetch(path, {
+  const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL || '').replace(/\\/+$/, '');
+  const res = await fetch(`${apiBaseUrl}${path}`, {
     ...options,
     headers,
   });

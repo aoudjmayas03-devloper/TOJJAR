@@ -603,7 +603,10 @@ class TojjarStore {
   private state: DatabaseState;
 
   constructor() {
-    this.filePath = path.resolve(process.cwd(), 'data', 'tojjar-store.json');
+    const dataDir = process.env.DATA_DIR?.trim();
+    this.filePath = dataDir
+      ? path.resolve(dataDir, 'tojjar-store.json')
+      : path.resolve(process.cwd(), 'data', 'tojjar-store.json');
     this.state = this.load();
   }
 
