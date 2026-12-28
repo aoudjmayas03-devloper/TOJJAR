@@ -170,6 +170,114 @@ function getUserSessionPayload(user: StoredUser, merchant: MerchantProfile) {
   };
 }
 
+
+const DEMO_MERCHANT_ID = 'merch-demo-atlas';
+const DEMO_USER_ID = 'user-demo-owner';
+
+async function ensureDemoWorkspace(repository: D1Repository): Promise<{ user: StoredUser; merchant: MerchantProfile }> {
+  const now = new Date().toISOString();
+  let merchant = await repository.get<MerchantProfile>('merchants', DEMO_MERCHANT_ID);
+  if (!merchant) {
+    merchant = {
+      id: DEMO_MERCHANT_ID, businessName: 'Atelier Kenza (Demo)', storeSlug: 'atelier-kenza',
+      storeTagline: 'A sample Algerian online shop workspace.', storefrontEnabled: true,
+      defaultWilaya: 'Alger', defaultDeliveryFeeDzd: 450, preferredLanguage: 'en',
+      planId: 'pro', isDemo: true, createdAt: now,
+    };
+    await repository.put('merchants', merchant);
+  }
+  let user = await repository.get<StoredUser>('users', DEMO_USER_ID);
+  if (!user) {
+    user = {
+      id: DEMO_USER_ID, merchantId: DEMO_MERCHANT_ID, fullName: 'Kenza Benali',
+      email: 'demo@tojjar.dz', passwordHash: 'demo-login-only', role: 'owner',
+      emailVerified: true, status: 'active', createdAt: now,
+    };
+    await repository.put('users', user);
+  }
+  const products: Product[] = [
+    {
+      id: 'prod-demo-overshirt', merchantId: DEMO_MERCHANT_ID, name: 'Atlas Twill Overshirt',
+      sku: 'AK-OVR-01', category: 'Outerwear', description: 'Brushed cotton overshirt.',
+      imageUrl: '', garmentStyle: 'overshirt', salePriceDzd: 4900, purchaseCostDzd: 2650,
+      active: true, variants: [
+        { id: 'var-demo-ovr-m', size: 'M', color: 'Forest Green', colorHex: '#0E5B4B', stockQuantity: 14, lowStockThreshold: 5 },
+        { id: 'var-demo-ovr-l', size: 'L', color: 'Sandstone', colorHex: '#CBBBA0', stockQuantity: 3, lowStockThreshold: 4 },
+      ], createdAt: now, updatedAt: now,
+    },
+    {
+      id: 'prod-demo-hoodie', merchantId: DEMO_MERCHANT_ID, name: 'Casbah Heavyweight Hoodie',
+      sku: 'AK-HOD-02', category: 'Knitwear', description: 'Heavyweight fleece hoodie.',
+      imageUrl: '', garmentStyle: 'hoodie', salePriceDzd: 5200, purchaseCostDzd: 2900,
+      active: true, variants: [
+        { id: 'var-demo-hoodie-m', size: 'M', color: 'Midnight Navy', colorHex: '#182A3A', stockQuantity: 12, lowStockThreshold: 4 },
+      ], createdAt: now, updatedAt: now,
+    },
+  ];
+  for (const product of products) {
+    if (!(await repository.get<Product>('products', product.id))) await repository.put('products', product);
+  }
+  const customer: Customer = {
+    id: 'cust-demo-amine', merchantId: DEMO_MERCHANT_ID, name: 'Amine Rahmani',
+    phone: '0552481904', wilaya: 'Alger', commune: 'Hydra',
+    address: 'Sample demo address', createdAt: now,
+  };
+  if (!(await repository.get<Customer>('customers', customer.id))) await repository.put('customers', customer);
+  const demoOrders: Order[] = [
+    {
+      id: 'ord-demo-delivered', orderNumber: 'TJ-DEMO-1001', merchantId: DEMO_MERCHANT_ID,
+      customerId: customer.id, customerName: customer.name, customerPhone: customer.phone,
+      customerWilaya: customer.wilaya, customerCommune: customer.commune, customerAddress: customer.address,
+      source: 'instagram', status: 'delivered', paymentStatus: 'paid', deliveryStatus: 'delivered',
+      subtotalDzd: 9800, discountDzd: 0, deliveryFeeDzd: 450, sellerShippingCostDzd: 450,
+      totalDzd: 10250, carrier: 'Yalidine Express', trackingCode: 'DEMO-1001', returnReason: '',
+      notes: 'Sample delivered order.', items: [{
+        id: 'oi-demo-1', productId: products[0].id, productVariantId: products[0].variants[0].id,
+        productNameSnapshot: products[0].name, variantLabelSnapshot: 'M / Forest Green',
+        quantity: 2, unitSalePriceDzd: 4900, unitCostSnapshotDzd: 2650,
+      }],
+      deliveryEvents: [{ id: 'de-demo-1', status: 'delivered', carrier: 'Yalidine Express',
+        trackingCode: 'DEMO-1001', note: 'Sample delivery completed.', eventDate: now }],
+      createdAt: now, updatedAt: now,
+    },
+    {
+      id: 'ord-demo-pending', orderNumber: 'TJ-DEMO-1002', merchantId: DEMO_MERCHANT_ID,
+      customerId: customer.id, customerName: customer.name, customerPhone: customer.phone,
+      customerWilaya: customer.wilaya, customerCommune: customer.commune, customerAddress: customer.address,
+      source: 'whatsapp', status: 'to_confirm', paymentStatus: 'pending_cod', deliveryStatus: 'pending',
+      subtotalDzd: 5200, discountDzd: 0, deliveryFeeDzd: 450, sellerShippingCostDzd: 450,
+      totalDzd: 5650, carrier: '', trackingCode: '', returnReason: '',
+      notes: 'Sample order waiting for confirmation.', items: [{
+        id: 'oi-demo-2', productId: products[1].id, productVariantId: products[1].variants[0].id,
+        productNameSnapshot: products[1].name, variantLabelSnapshot: 'M / Midnight Navy',
+        quantity: 1, unitSalePriceDzd: 5200, unitCostSnapshotDzd: 2900,
+      }],
+      deliveryEvents: [{ id: 'de-demo-2', status: 'to_confirm', carrier: '', trackingCode: '',
+        note: 'Sample order created.', eventDate: now }],
+      createdAt: now, updatedAt: now,
+    },
+  ];
+  for (const order of demoOrders) {
+    if (!(await repository.get<Order>('orders', order.id))) await repository.put('orders', order);
+  }
+  const expense: Expense = {
+    id: 'exp-demo-ads', merchantId: DEMO_MERCHANT_ID, category: 'ads',
+    amountDzd: 1800, expenseDate: now.slice(0, 10), orderId: null,
+    note: 'Sample social media advertising expense.', createdAt: now,
+  };
+  if (!(await repository.get<Expense>('expenses', expense.id))) await repository.put('expenses', expense);
+  return { user, merchant };
+}
+
+app.post('/api/auth/demo', async (c) => {
+  if (!(await checkRateLimit(c, 'auth-demo', 20, 60_000))) {
+    return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  }
+  const { user, merchant } = await ensureDemoWorkspace(c.get('repository'));
+  const token = await issueSession(c, user);
+  return c.json({ token, user: getUserSessionPayload(user, merchant) });
+});
+
 async function issueSession(c: { env: Env }, user: StoredUser): Promise<string> {
   const token = createSessionToken();
   const tokenHash = await hashSessionToken(token);
