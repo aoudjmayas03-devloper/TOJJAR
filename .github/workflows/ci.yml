@@ -2,9 +2,10 @@ name: TOJJAR checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, cloudflare-native]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   verify:
@@ -22,5 +23,21 @@ jobs:
         run: npm run lint
       - name: Unit tests
         run: npm test
+      - name: Legacy D1 import safety tests
+        run: node --test scripts/prepare-d1-import.test.mjs
       - name: Production build
         run: npm run build
+      - name: Cloudflare deployment config preflight
+        run: npm run preflight:cloudflare:ci
+      - name: Apply D1 migrations to an ephemeral local database
+        run: npx wrangler d1 migrations apply tojjar-db --local
+      - name: Verify local D1 migration state
+        run: npx wrangler d1 migrations list tojjar-db --local
+      - name: Smoke-test relational and runtime D1 tables
+        run: npx wrangler d1 execute tojjar-db --local --file=scripts/d1-smoke.sql
+      - name: Check D1 foreign-key consistency
+        run: npx wrangler d1 execute tojjar-db --local --command="PRAGMA foreign_key_check;"
+      - name: Cloudflare frontend build
+        run: npm run build:cloudflare
+      - name: Bundle and validate Cloudflare Worker (dry run)
+        run: npx wrangler deploy --dry-run

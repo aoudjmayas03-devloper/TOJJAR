@@ -2,14 +2,41 @@
 
 TOJJAR is a multilingual commerce workspace for merchants, with order management, product and stock tracking, customer records, profit estimates, a public storefront, and an experimental AI-assisted order-draft workflow.
 
-## Project layout
+## Application architecture
 
-- React + Vite frontend
-- Express API backend
-- JSON-file demo/pilot store (persisted on a mounted disk when deployed)
-- Gemini-powered order extraction (optional; requires a server-side API key)
+- React + Vite frontend.
+- Existing Express API retained on the `main` branch.
+- Cloudflare-native migration in progress on `cloudflare-native`.
+- Target deployment: one Cloudflare Worker serving static assets and API routes, with Cloudflare D1 persistence.
 
-## Run locally
+## Current Cloudflare migration status
+
+The `cloudflare-native` branch contains the Hono Worker, static asset binding, D1 repository and migrations, and Cloudflare deployment commands.
+
+Implemented Worker endpoints include public plans/contact/profit estimation, registration/login/logout/session lookup, product CRUD, expense CRUD, customer/activity reads, dashboard summary, and tenant-scoped order list/detail. The demo login endpoint, storefront catalog/order submission/tracking, order creation/status updates, profile settings, and JSON data export have been ported.
+
+New Worker registrations use PBKDF2-SHA-256 password hashes and persistent hashed session tokens. The public calculator, contact, registration, and login endpoints use D1-backed rate limiting. The migration is **not production-ready**: existing merchant data import, legacy scrypt password compatibility, password-reset/verification delivery, complete route-parity verification, and comprehensive end-to-end tests remain pending. The AI route is implemented and unit-tested with a mocked Gemini response; live service activation and policy eligibility have not been verified. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
+
+See [worker/README.md](worker/README.md) and [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) for setup, deployment safeguards, and remaining work.
+
+## Cloudflare commands
+
+1. Follow [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) to create D1 and configure Wrangler.
+2. Run `npm run preflight:cloudflare` and apply the versioned D1 migrations.
+3. Deploy only after route parity, data import, and end-to-end testing are complete.
+
+The guarded deploy command is:
+
+```bash
+npm install
+npm run dev:cloudflare
+npm run build:cloudflare
+npm run deploy:cloudflare
+```
+
+Do not deploy this migration branch to production until all required endpoints and data migration are complete.
+
+## Existing local Express development
 
 Requirements: Node.js 22.12 or newer.
 
@@ -19,45 +46,7 @@ cp .env.example .env
 npm run dev
 ```
 
-The app and API are served together at `http://localhost:3000` in development. Set `GEMINI_API_KEY` in the server environment to enable AI order extraction.
-
-## Deployment architecture
-
-The current backend is an Express/Node service and writes its pilot data to the local filesystem. It is **not a Cloudflare Worker/D1 backend yet**. Deploying the entire application as a static Cloudflare Pages site would leave authentication, orders, inventory, and AI endpoints unavailable.
-
-Use this supported split deployment for the current codebase:
-
-### 1. Backend on Render
-
-Create a Web Service from this repository:
-
-- Runtime: Node
-- Build command: `npm install && npm run build`
-- Start command: `npm start`
-- Add a persistent disk mounted at `/var/data`
-- Set `DATA_DIR=/var/data`
-- Set `NODE_ENV=production`
-- Set `GEMINI_API_KEY` as a secret if AI extraction is required
-- After the frontend is deployed, set `APP_ORIGIN` to the exact Cloudflare Pages origin (for example, `https://your-project.pages.dev`)
-
-The health endpoint is `/api/health`.
-
-### 2. Frontend on Cloudflare Pages
-
-Connect this GitHub repository to Cloudflare Pages:
-
-- Build command: `npm install && npm run build:web`
-- Build output directory: `dist`
-- Root directory: `/`
-- Add the environment variable `VITE_API_BASE_URL` with the Render backend origin (no trailing slash), for example `https://your-api.onrender.com`
-
-The Pages frontend calls the Render API using that variable.
-
-### Important data note
-
-`0001_initial.sql` documents a Cloudflare D1-compatible schema, but the current Express backend does not execute that schema or use D1. The current persistence implementation is JSON-file based. The Render persistent disk is required to keep pilot data across restarts and deployments. A production Cloudflare-only deployment requires a separate backend migration to Workers + D1 and must be tested before switching.
-
-## Checks
+## Validation
 
 ```bash
 npm run lint

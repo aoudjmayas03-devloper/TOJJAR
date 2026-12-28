@@ -6,3 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Private migration material: customer data, account records, and password hashes
+/data/
+/tojjar-d1-import.sql
+/tojjar-store.json
+*.private.json
