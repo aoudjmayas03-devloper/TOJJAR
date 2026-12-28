@@ -9,8 +9,8 @@ import {
   escapeCsvCell,
   sanitizeImageUrl,
   sanitizeUntrustedMessage,
-} from './commerce';
-import type { Expense, Order } from '../types';
+} from './lib/commerce';
+import type { Expense, Order } from './types';
 
 function makeOrder(partial: Partial<Order>): Order {
   return {
