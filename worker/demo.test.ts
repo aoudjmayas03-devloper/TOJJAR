@@ -166,7 +166,7 @@ test('AI order draft calls Gemini, normalizes unknown fields, and stores a merch
     assert.equal(payload.draft.address, null);
     assert.ok(payload.draft.missingFields.includes('address'));
     assert.match(payload.draft.draftId, /^aid-/);
-    assert.match(requestedUrl, /gemini-2\.5-flash:generateContent$/);
+    assert.match(requestedUrl, /gemini-3\.5-flash-lite:generateContent$/);
     assert.equal(requestedKey, 'test-gemini-secret');
     assert.ok(DB.records.some((row) => row.collection === 'aiDrafts' && row.id === payload.draft.draftId));
     assert.ok(DB.records.some((row) => row.collection === 'auditLogs'));
