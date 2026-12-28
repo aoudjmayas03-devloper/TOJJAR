@@ -271,3 +271,22 @@ test('successful legacy login upgrades auth index and user document together', a
   assert.equal(storedUser.passwordHash, DB.authUsers[0].password_hash);
   assert.equal(DB.sessions.length, 1);
 });
+
+test('password recovery endpoints clearly report that email delivery is not configured', async () => {
+  const DB = new FakeD1();
+  for (const path of ['/api/auth/forgot-password', '/api/auth/reset-password']) {
+    const response = await app.request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(path.endsWith('forgot-password')
+        ? { email: 'merchant@example.com' }
+        : { token: 'sample-token', password: 'new-password-123' }),
+    }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+    assert.equal(response.status, 503);
+    const payload = await response.json() as { code: string; error: string };
+    assert.equal(payload.code, 'ACCOUNT_RECOVERY_NOT_CONFIGURED');
+    assert.match(payload.error, /not available yet/i);
+  }
+  assert.equal(DB.records.length, 0);
+  assert.equal(DB.sessions.length, 0);
+});
