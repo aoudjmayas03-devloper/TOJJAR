@@ -1,0 +1,83 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import app from './index';
+
+type RecordRow = { collection: string; id: string; merchant_id: string | null; payload: string };
+type SessionRow = { token_hash: string; user_id: string; merchant_id: string; expires_at: number };
+
+class FakeStatement {
+  private values: unknown[] = [];
+  constructor(private db: FakeD1, private sql: string) {}
+  bind(...values: unknown[]) { this.values = values; return this; }
+  async first<T>() {
+    if (this.sql.includes('FROM api_rate_limits')) return null as T | null;
+    if (this.sql.includes('INSERT INTO api_rate_limits')) {
+      const key = String(this.values[0]) + ':' + String(this.values[1]) + ':' + String(this.values[2]);
+      const count = (this.db.limits.get(key) ?? 0) + 1;
+      this.db.limits.set(key, count);
+      return { request_count: count } as T;
+    }
+    if (this.sql.includes('FROM app_records')) {
+      const row = this.db.records.find((item) => item.collection === this.values[0] && item.id === this.values[1]);
+      return (row ? { payload: row.payload } : null) as T | null;
+    }
+    if (this.sql.includes('FROM auth_sessions')) {
+      const row = this.db.sessions.find((item) => item.token_hash === this.values[0] && item.expires_at > Number(this.values[1]));
+      return (row ? { user_id: row.user_id, merchant_id: row.merchant_id } : null) as T | null;
+    }
+    return null as T | null;
+  }
+  async all<T>() {
+    if (this.sql.includes('FROM app_records')) {
+      const rows = this.db.records.filter((item) => item.collection === this.values[0] &&
+        (this.values.length < 2 || item.merchant_id === this.values[1]));
+      return { results: rows.map((item) => ({ payload: item.payload })) as T[] };
+    }
+    return { results: [] as T[] };
+  }
+  async run() {
+    if (this.sql.startsWith('INSERT INTO app_records')) {
+      const [collection, id, merchantId, payload] = this.values;
+      const index = this.db.records.findIndex((item) => item.collection === collection && item.id === id);
+      const row = { collection: String(collection), id: String(id), merchant_id: merchantId ? String(merchantId) : null, payload: String(payload) };
+      if (index >= 0) this.db.records[index] = row; else this.db.records.push(row);
+    } else if (this.sql.startsWith('INSERT INTO auth_sessions')) {
+      const [tokenHash, userId, merchantId, expiresAt] = this.values;
+      this.db.sessions.push({ token_hash: String(tokenHash), user_id: String(userId), merchant_id: String(merchantId), expires_at: Number(expiresAt) });
+    }
+    return { meta: { changes: 1 } };
+  }
+}
+class FakeD1 {
+  records: RecordRow[] = [];
+  sessions: SessionRow[] = [];
+  limits = new Map<string, number>();
+  prepare(sql: string) { return new FakeStatement(this, sql); }
+  async batch(statements: FakeStatement[]) { return Promise.all(statements.map((statement) => statement.run())); }
+}
+
+test('demo login seeds an isolated sample workspace and returns a session', async () => {
+  const DB = new FakeD1();
+  const response = await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 200);
+  const payload = await response.json() as { token: string; user: { merchantId: string; merchant: { isDemo: boolean } } };
+  assert.ok(payload.token.length > 20);
+  assert.equal(payload.user.merchantId, 'merch-demo-atlas');
+  assert.equal(payload.user.merchant.isDemo, true);
+  assert.ok(DB.records.some((row) => row.collection === 'products'));
+  assert.ok(DB.records.some((row) => row.collection === 'orders'));
+  assert.equal(DB.sessions.length, 1);
+});
+
+test('demo session can read its own authenticated profile', async () => {
+  const DB = new FakeD1();
+  const login = await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const { token } = await login.json() as { token: string };
+  const response = await app.request('/api/auth/me', {
+    headers: { Authorization: 'Bearer ' + token },
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 200);
+  const payload = await response.json() as { user: { email: string; merchant: { isDemo: boolean } } };
+  assert.equal(payload.user.email, 'demo@tojjar.dz');
+  assert.equal(payload.user.merchant.isDemo, true);
+});
