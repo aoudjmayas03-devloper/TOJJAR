@@ -54,3 +54,21 @@ Never commit API keys, account tokens, or `.dev.vars`. Add secrets only when a m
 ## CI behavior
 
 GitHub Actions uses `npm run preflight:cloudflare:ci`, which verifies that the config keys and migration files exist while allowing deployment placeholders. This is a repository check, not proof that a Cloudflare account, D1 database, or production deployment is ready.
+
+## Preparing a legacy data import
+
+The legacy Express store persists its state in `data/tojjar-store.json` (or `$DATA_DIR/tojjar-store.json`). That file is private application data and is not expected to be committed to GitHub.
+
+A guarded preparation utility is included:
+
+```bash
+node scripts/prepare-d1-import.mjs /secure/path/to/tojjar-store.json
+```
+
+It creates `tojjar-d1-import.sql` in the current directory with restrictive file permissions. The generated SQL contains merchant/customer personal data and password hashes. It is gitignored; never upload it to GitHub, paste it into chat, or share it publicly. Keep a protected backup of the source JSON and generated SQL.
+
+The utility validates merchant ownership, order/customer/product relationships, unique IDs/emails, and supported legacy scrypt or Worker PBKDF2 password hashes. It excludes demo tenants, active sessions, and password-reset tokens. Users must sign in again after migration; their legacy scrypt hash is upgraded to PBKDF2 after a successful Worker login.
+
+**Important:** This tool only prepares a SQL file; it does not connect to Cloudflare or apply anything. First use a separate, empty test D1 database, apply the three migrations, inspect the generated row counts and SQL, and run the import against that test database. Verify tenant counts and login behavior before planning a production import. Do not run the generated SQL against production until a verified backup, an explicit cutover plan, and a rollback plan exist.
+
+Safety tests run in CI with `node --test scripts/prepare-d1-import.test.mjs`.
