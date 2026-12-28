@@ -1,10 +1,3 @@
-export type D1RecordWrite = {
-  collection: string;
-  value: { id: string; merchantId?: string; createdAt?: string };
-  /** When supplied, the update succeeds only if the stored payload is unchanged. */
-  expectedValue?: { id: string; merchantId?: string; createdAt?: string };
-};
-
 export class ConcurrentWriteError extends Error {
   constructor() {
     super('A record changed while this operation was being saved.');
@@ -46,7 +39,9 @@ export class D1Repository {
    * silently overwriting one another. A guard-table CHECK failure aborts the
    * whole batch, including the order/customer/audit writes.
    */
-  async putMany(records: D1RecordWrite[]): Promise<void> {
+  async putMany<T extends { id: string; merchantId?: string; createdAt?: string }>(
+    records: Array<{ collection: string; value: T; expectedValue?: T }>,
+  ): Promise<void> {
     if (records.length === 0) return;
     const statements: D1PreparedStatement[] = [];
     for (const { collection, value, expectedValue } of records) {
