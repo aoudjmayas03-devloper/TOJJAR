@@ -396,6 +396,18 @@ app.delete('/api/products/:id', requireAuth, async (c) => {
   return c.json({ ok: true });
 });
 
+
+const profilePatchSchema = z.object({
+  fullName: z.string().trim().min(2).max(80).optional(),
+  businessName: z.string().trim().min(2).max(100).optional(),
+  storeTagline: z.string().trim().max(200).optional(),
+  storefrontEnabled: z.boolean().optional(),
+  defaultWilaya: z.string().trim().min(2).max(60).optional(),
+  defaultDeliveryFeeDzd: z.number().int().min(0).max(20_000).optional(),
+  preferredLanguage: z.enum(['ar', 'fr', 'en']).optional(),
+  planId: z.enum(['free', 'starter', 'pro', 'business']).optional(),
+});
+
 const expenseSchema = z.object({
   category: z.enum(['ads', 'packaging', 'shipping', 'software', 'returns', 'other']),
   amountDzd: z.number().int().min(1).max(10_000_000),
@@ -605,6 +617,54 @@ app.get('/api/customers', requireAuth, async (c) => {
 app.get('/api/activity', requireAuth, async (c) => {
   const logs = await c.get('repository').list<AuditLog>('auditLogs', c.get('auth').merchant.id);
   return c.json({ logs: logs.slice(0, 60) });
+});
+
+
+app.get('/api/settings/profile', requireAuth, (c) => {
+  const auth = c.get('auth');
+  return c.json({ user: getUserSessionPayload(auth.user, auth.merchant) });
+});
+
+app.patch('/api/settings/profile', requireAuth, async (c) => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = profilePatchSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid profile settings.' }, 400);
+  const auth = c.get('auth');
+  const repository = c.get('repository');
+  if (parsed.data.fullName !== undefined) auth.user.fullName = parsed.data.fullName;
+  if (parsed.data.businessName !== undefined) auth.merchant.businessName = parsed.data.businessName;
+  if (parsed.data.storeTagline !== undefined) auth.merchant.storeTagline = parsed.data.storeTagline;
+  if (parsed.data.storefrontEnabled !== undefined) auth.merchant.storefrontEnabled = parsed.data.storefrontEnabled;
+  if (parsed.data.defaultWilaya !== undefined) auth.merchant.defaultWilaya = parsed.data.defaultWilaya;
+  if (parsed.data.defaultDeliveryFeeDzd !== undefined) auth.merchant.defaultDeliveryFeeDzd = parsed.data.defaultDeliveryFeeDzd;
+  if (parsed.data.preferredLanguage !== undefined) auth.merchant.preferredLanguage = parsed.data.preferredLanguage;
+  if (parsed.data.planId !== undefined) auth.merchant.planId = parsed.data.planId;
+  await Promise.all([
+    repository.put('users', auth.user),
+    repository.put('merchants', auth.merchant),
+  ]);
+  await recordMerchantAudit(c, 'settings.updated', 'merchant', auth.merchant.id, 'Updated merchant workspace preferences');
+  return c.json({ user: getUserSessionPayload(auth.user, auth.merchant) });
+});
+
+app.get('/api/settings/export', requireAuth, async (c) => {
+  const merchantId = c.get('auth').merchant.id;
+  const repository = c.get('repository');
+  const [products, orders, expenses, customers] = await Promise.all([
+    repository.list<Product>('products', merchantId),
+    repository.list<Order>('orders', merchantId),
+    repository.list<Expense>('expenses', merchantId),
+    repository.list<Customer>('customers', merchantId),
+  ]);
+  return c.json({
+    exportedAt: new Date().toISOString(),
+    merchant: c.get('auth').merchant,
+    products,
+    orders,
+    expenses,
+    customers,
+  });
 });
 
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
