@@ -498,7 +498,7 @@ app.post('/api/orders', requireAuth, async (c) => {
   for (const input of parsed.data.items) {
     let product: Product | null = null;
     if (input.productId) {
-      product = await repository.get<Product>('products', input.productId);
+      product = changedProducts.get(input.productId) ?? await repository.get<Product>('products', input.productId);
       if (!product || product.merchantId !== merchantId) return c.json({ error: 'Selected product not found.' }, 400);
     }
     let variantLabel = input.variantLabelSnapshot;
@@ -514,7 +514,7 @@ app.post('/api/orders', requireAuth, async (c) => {
     normalizedItems.push({
       id: newId('oi'), productId: product?.id ?? null, productVariantId: input.productVariantId ?? null,
       productNameSnapshot: product?.name ?? input.productNameSnapshot, variantLabelSnapshot: variantLabel,
-      quantity: input.quantity, unitSalePriceDzd: input.unitSalePriceDzd, unitCostSnapshotDzd: cost,
+      quantity: input.quantity, unitSalePriceDzd: product?.salePriceDzd ?? input.unitSalePriceDzd, unitCostSnapshotDzd: cost,
     });
   }
   const deliveryFee = parsed.data.deliveryFeeDzd ?? auth.merchant.defaultDeliveryFeeDzd;
@@ -531,7 +531,7 @@ app.post('/api/orders', requireAuth, async (c) => {
     };
   }
   const order: Order = {
-    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8), merchantId, customerId: customer.id,
+    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8) + '-' + crypto.randomUUID().slice(0, 4).toUpperCase(), merchantId, customerId: customer.id,
     customerName: parsed.data.customerName, customerPhone: parsed.data.customerPhone,
     customerWilaya: parsed.data.customerWilaya, customerCommune: parsed.data.customerCommune,
     customerAddress: parsed.data.customerAddress, source: parsed.data.source, status: 'to_confirm',
