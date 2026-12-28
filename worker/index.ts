@@ -1138,13 +1138,13 @@ app.post('/api/ai/order-draft', requireAuth, async (c) => {
   ].join('\n');
 
   try {
-    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent', {
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: AI_ORDER_DRAFT_SYSTEM_INSTRUCTION }] },
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.1, responseMimeType: 'application/json', responseSchema: aiDraftResponseSchema },
+        generationConfig: { temperature: 0.1, maxOutputTokens: 1024, responseMimeType: 'application/json', responseSchema: aiDraftResponseSchema },
       }),
     });
     if (!response.ok) {
