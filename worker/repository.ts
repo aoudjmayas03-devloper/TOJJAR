@@ -39,12 +39,13 @@ export class D1Repository {
    * silently overwriting one another. A guard-table CHECK failure aborts the
    * whole batch, including the order/customer/audit writes.
    */
-  async putMany<T extends { id: string; merchantId?: string; createdAt?: string }>(
-    records: Array<{ collection: string; value: T; expectedValue?: T }>,
-  ): Promise<void> {
+  async putMany(records: Array<{ collection: string; value: unknown; expectedValue?: unknown }>): Promise<void> {
     if (records.length === 0) return;
     const statements: D1PreparedStatement[] = [];
-    for (const { collection, value, expectedValue } of records) {
+    for (const record of records) {
+      const { collection } = record;
+      const value = record.value as { id: string; merchantId?: string; createdAt?: string };
+      const expectedValue = record.expectedValue as { id: string; merchantId?: string; createdAt?: string } | undefined;
       if (expectedValue) {
         statements.push(this.db.prepare(
           'UPDATE app_records SET merchant_id = ?1, payload = ?2, updated_at = CURRENT_TIMESTAMP WHERE collection = ?3 AND id = ?4 AND payload = ?5'
