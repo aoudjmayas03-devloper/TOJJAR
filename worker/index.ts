@@ -5,6 +5,8 @@ import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
 import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
 import { D1Repository } from './repository';
+import { sanitizeImageUrl } from '../lib/commerce';
+import type { Product } from '../src/types';
 
 export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
 interface StoredUser {
@@ -295,6 +297,104 @@ app.get('/api/auth/me', requireAuth, (c) => {
   return c.json({ user: getUserSessionPayload(auth.user, auth.merchant) });
 });
 
+const productVariantSchema = z.object({
+  id: z.string().optional(),
+  size: z.string().trim().min(1).max(30),
+  color: z.string().trim().min(1).max(40),
+  colorHex: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0E5B4B'),
+  stockQuantity: z.number().int().min(0).max(100000),
+  lowStockThreshold: z.number().int().min(0).max(10000).default(5),
+});
+const productSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  sku: z.string().trim().max(40).optional().default(''),
+  category: z.string().trim().min(2).max(50).default('Apparel'),
+  description: z.string().trim().max(800).optional().default(''),
+  imageUrl: z.string().trim().max(500).optional().default(''),
+  garmentStyle: z.enum(['overshirt', 'hoodie', 'jacket', 'trousers', 'dress', 'bag', 'sneaker', 'accessory']).default('overshirt'),
+  salePriceDzd: z.number().int().min(0).max(10_000_000),
+  purchaseCostDzd: z.number().int().min(0).max(10_000_000).nullable().optional().default(null),
+  active: z.boolean().optional().default(true),
+  variants: z.array(productVariantSchema).min(1).max(30),
+});
+const productUpdateSchema = productSchema.partial();
+
+async function recordAudit(c: { get(key: 'repository'): D1Repository; get(key: 'auth'): AuthContext }, action: string, entityId: string, summary: string): Promise<void> {
+  const auth = c.get('auth');
+  const now = new Date().toISOString();
+  await c.get('repository').put('auditLogs', {
+    id: 'log-' + crypto.randomUUID(), merchantId: auth.merchant.id, actorUserId: auth.user.id,
+    actorName: auth.user.fullName, action, entityType: 'product', entityId, summary, createdAt: now,
+  });
+}
+
+app.get('/api/products', requireAuth, async (c) => {
+  const auth = c.get('auth');
+  const products = await c.get('repository').list<Product>('products', auth.merchant.id);
+  return c.json({ products: products.filter((product) => product.active) });
+});
+
+app.post('/api/products', requireAuth, async (c) => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = productSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid product details. Check name, price, and variants.' }, 400);
+  const auth = c.get('auth');
+  const now = new Date().toISOString();
+  const product: Product = {
+    id: 'prod-' + crypto.randomUUID(), merchantId: auth.merchant.id, name: parsed.data.name, sku: parsed.data.sku,
+    category: parsed.data.category, description: parsed.data.description, imageUrl: sanitizeImageUrl(parsed.data.imageUrl),
+    garmentStyle: parsed.data.garmentStyle, salePriceDzd: parsed.data.salePriceDzd,
+    purchaseCostDzd: parsed.data.purchaseCostDzd ?? null, active: true,
+    variants: parsed.data.variants.map((variant) => ({
+      id: variant.id || 'var-' + crypto.randomUUID(), size: variant.size, color: variant.color, colorHex: variant.colorHex,
+      stockQuantity: variant.stockQuantity, lowStockThreshold: variant.lowStockThreshold,
+    })),
+    createdAt: now, updatedAt: now,
+  };
+  await c.get('repository').put('products', product);
+  await recordAudit(c, 'product.created', product.id, 'Added product "' + product.name + '" (' + product.variants.length + ' variants)');
+  return c.json({ product }, 201);
+});
+
+app.patch('/api/products/:id', requireAuth, async (c) => {
+  const auth = c.get('auth');
+  const product = await c.get('repository').get<Product>('products', c.req.param('id'));
+  if (!product || product.merchantId !== auth.merchant.id) return c.json({ error: 'Product not found.' }, 404);
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = productUpdateSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid product update payload.' }, 400);
+  const changes = parsed.data;
+  if (changes.name !== undefined) product.name = changes.name;
+  if (changes.sku !== undefined) product.sku = changes.sku;
+  if (changes.category !== undefined) product.category = changes.category;
+  if (changes.description !== undefined) product.description = changes.description;
+  if (changes.imageUrl !== undefined) product.imageUrl = sanitizeImageUrl(changes.imageUrl);
+  if (changes.garmentStyle !== undefined) product.garmentStyle = changes.garmentStyle;
+  if (changes.salePriceDzd !== undefined) product.salePriceDzd = changes.salePriceDzd;
+  if (changes.purchaseCostDzd !== undefined) product.purchaseCostDzd = changes.purchaseCostDzd;
+  if (changes.active !== undefined) product.active = changes.active;
+  if (changes.variants !== undefined) product.variants = changes.variants.map((variant) => ({
+    id: variant.id || 'var-' + crypto.randomUUID(), size: variant.size, color: variant.color, colorHex: variant.colorHex,
+    stockQuantity: Math.max(0, variant.stockQuantity), lowStockThreshold: Math.max(0, variant.lowStockThreshold),
+  }));
+  product.updatedAt = new Date().toISOString();
+  await c.get('repository').put('products', product);
+  await recordAudit(c, 'product.updated', product.id, 'Updated product "' + product.name + '"');
+  return c.json({ product });
+});
+
+app.delete('/api/products/:id', requireAuth, async (c) => {
+  const auth = c.get('auth');
+  const product = await c.get('repository').get<Product>('products', c.req.param('id'));
+  if (!product || product.merchantId !== auth.merchant.id) return c.json({ error: 'Product not found.' }, 404);
+  product.active = false;
+  product.updatedAt = new Date().toISOString();
+  await c.get('repository').put('products', product);
+  await recordAudit(c, 'product.archived', product.id, 'Archived product "' + product.name + '"');
+  return c.json({ ok: true });
+});
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
 app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
