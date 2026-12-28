@@ -1,7 +1,16 @@
 export type D1RecordWrite = {
   collection: string;
   value: { id: string; merchantId?: string; createdAt?: string };
+  /** When supplied, the update succeeds only if the stored payload is unchanged. */
+  expectedValue?: { id: string; merchantId?: string; createdAt?: string };
 };
+
+export class ConcurrentWriteError extends Error {
+  constructor() {
+    super('A record changed while this operation was being saved.');
+    this.name = 'ConcurrentWriteError';
+  }
+}
 
 export class D1Repository {
   constructor(private readonly db: D1Database) {}
@@ -32,13 +41,37 @@ export class D1Repository {
   }
 
   /**
-   * Persist a related group of records in one D1 batch. D1 executes batch
-   * statements transactionally, so an order cannot be saved without its
-   * associated customer/product snapshots/audit record if any statement fails.
+   * Save related records in one transactional D1 batch. For records with an
+   * expectedValue, compare-and-swap prevents concurrent stock updates from
+   * silently overwriting one another. A guard-table CHECK failure aborts the
+   * whole batch, including the order/customer/audit writes.
    */
   async putMany(records: D1RecordWrite[]): Promise<void> {
     if (records.length === 0) return;
-    await this.db.batch(records.map(({ collection, value }) => this.putStatement(collection, value)));
+    const statements: D1PreparedStatement[] = [];
+    for (const { collection, value, expectedValue } of records) {
+      if (expectedValue) {
+        statements.push(this.db.prepare(
+          'UPDATE app_records SET merchant_id = ?1, payload = ?2, updated_at = CURRENT_TIMESTAMP WHERE collection = ?3 AND id = ?4 AND payload = ?5'
+        ).bind(value.merchantId ?? null, JSON.stringify(value), collection, value.id, JSON.stringify(expectedValue)));
+        const guardId = crypto.randomUUID();
+        statements.push(this.db.prepare(
+          'INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())'
+        ).bind(guardId));
+        statements.push(this.db.prepare(
+          'DELETE FROM transaction_guard WHERE id = ?1'
+        ).bind(guardId));
+      } else {
+        statements.push(this.putStatement(collection, value));
+      }
+    }
+    try {
+      await this.db.batch(statements);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/transaction_guard|CHECK constraint failed/i.test(message)) throw new ConcurrentWriteError();
+      throw error;
+    }
   }
 
   async delete(collection: string, id: string, merchantId?: string): Promise<boolean> {
