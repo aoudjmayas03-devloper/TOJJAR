@@ -81,3 +81,22 @@ test('demo session can read its own authenticated profile', async () => {
   assert.equal(payload.user.email, 'demo@tojjar.dz');
   assert.equal(payload.user.merchant.isDemo, true);
 });
+
+test('storefront catalog never exposes purchase costs', async () => {
+  const DB = new FakeD1();
+  await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const response = await app.request('/api/storefront/products', {}, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 200);
+  const payload = await response.json() as { products: Array<Record<string, unknown>> };
+  assert.ok(payload.products.length >= 1);
+  assert.ok(payload.products.every((product) => !('purchaseCostDzd' in product)));
+});
+
+test('public order tracking requires the full matching phone number', async () => {
+  const DB = new FakeD1();
+  await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const partial = await app.request('/api/storefront/track/TJ-DEMO-1001?phone=481904', {}, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(partial.status, 400);
+  const full = await app.request('/api/storefront/track/TJ-DEMO-1001?phone=0552481904', {}, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(full.status, 200);
+});
