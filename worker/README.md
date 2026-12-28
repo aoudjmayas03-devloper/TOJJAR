@@ -10,7 +10,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Public plans at `GET /api/public/plans`.
 - Public profit estimator at `POST /api/public/profit-estimate`.
 - Public contact submission at `POST /api/public/contact`, persisted to D1.
-- Registration, login, logout, and current-session lookup.
+- Registration, login, rate-limited demo login with an idempotent sample workspace seed, logout, and current-session lookup.
 - PBKDF2-SHA-256 password hashes for new Worker registrations; opaque session tokens are SHA-256 hashed before D1 storage.
 - D1-backed fixed-window rate limiting for public calculator, contact, registration, and login endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
@@ -22,7 +22,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 
 ## Still pending
 
-- Import demo tenant and existing merchant data into D1.
+- Import existing production merchant data into D1 (the demo workspace is now seeded on first demo login).
 - Compatibility or reset plan for legacy Express scrypt password hashes.
 - Demo login, password-reset delivery, and account verification workflows.
 - AI order-draft extraction (requires a configured Gemini secret).
