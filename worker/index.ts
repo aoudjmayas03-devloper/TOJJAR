@@ -782,11 +782,11 @@ app.post('/api/storefront/orders', async (c) => {
 app.get('/api/storefront/track/:orderNumber', async (c) => {
   if (!(await checkRateLimit(c, 'storefront-track', 30, 60_000))) return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
   const number = c.req.param('orderNumber').trim().toUpperCase();
-  const phone = (c.req.query('phone') ?? '').replace(/\s+/g, '');
-  if (!number || phone.length < 4) return c.json({ error: 'Provide both order number and phone digits to track.' }, 400);
+  const phone = (c.req.query('phone') ?? '').replace(/\D/g, '');
+  if (!number || phone.length < 8 || phone.length > 15) return c.json({ error: 'Provide the order number and full phone number used at checkout.' }, 400);
   const orders = await c.get('repository').list<Order>('orders');
   const order = orders.find((item) => item.orderNumber.toUpperCase() === number &&
-    item.customerPhone.replace(/\s+/g, '').endsWith(phone.slice(-6)));
+    item.customerPhone.replace(/\D/g, '') === phone);
   if (!order) return c.json({ error: 'No matching order found. Verify the order number and phone.' }, 404);
   return c.json({
     orderNumber: order.orderNumber, status: order.status, deliveryStatus: order.deliveryStatus,
