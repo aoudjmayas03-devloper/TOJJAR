@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { scryptSync } from 'node:crypto';
 import app from './index';
+import { hashPassword, verifyPassword } from './auth-crypto';
 
 type RecordRow = { collection: string; id: string; merchant_id: string | null; payload: string };
 type SessionRow = { token_hash: string; user_id: string; merchant_id: string; expires_at: number };
@@ -193,4 +195,19 @@ test('merchant profile updates cannot grant a higher plan without billing author
   const payload = await response.json() as { user: { merchant: { planId: string; businessName: string } } };
   assert.equal(payload.user.merchant.businessName, 'Atelier Kenza');
   assert.equal(payload.user.merchant.planId, 'pro');
+});
+
+
+test('legacy Express scrypt password hashes remain verifiable during migration', async () => {
+  const salt = '0123456789abcdef0123456789abcdef';
+  const legacyHash = salt + ':' + scryptSync('correct horse battery staple', salt, 64).toString('hex');
+  assert.equal(await verifyPassword('correct horse battery staple', legacyHash), true);
+  assert.equal(await verifyPassword('incorrect password', legacyHash), false);
+});
+
+test('new Worker password hashes use PBKDF2 and verify successfully', async () => {
+  const encoded = await hashPassword('a long test password');
+  assert.match(encoded, /^pbkdf2-sha256\$310000\$/);
+  assert.equal(await verifyPassword('a long test password', encoded), true);
+  assert.equal(await verifyPassword('another password', encoded), false);
 });
