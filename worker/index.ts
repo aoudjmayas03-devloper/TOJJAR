@@ -1237,17 +1237,25 @@ app.post('/api/ai/order-draft', requireAuth, async (c) => {
     const extracted = normalizeAiDraft(modelPayload, safeMessage);
     const draftId = 'aid-' + crypto.randomUUID();
     const createdAt = new Date().toISOString();
-    await repository.put('aiDrafts', {
-      id: draftId, merchantId: auth.merchant.id, inputText: safeMessage,
-      structuredResult: extracted, confirmedOrderId: null, confirmedAt: null, createdAt,
-    });
-    await repository.put('auditLogs', {
-      id: 'log-' + crypto.randomUUID(), merchantId: auth.merchant.id,
-      actorUserId: auth.user.id, actorName: auth.user.fullName,
-      action: 'ai_draft.extracted', entityType: 'ai_draft', entityId: draftId,
-      summary: 'Extracted editable order draft (' + extracted.detectedLanguage + '; ' + extracted.missingFields.length + ' missing fields)',
-      createdAt,
-    });
+    await repository.putMany([
+      {
+        collection: 'aiDrafts',
+        value: {
+          id: draftId, merchantId: auth.merchant.id, inputText: safeMessage,
+          structuredResult: extracted, confirmedOrderId: null, confirmedAt: null, createdAt,
+        },
+      },
+      {
+        collection: 'auditLogs',
+        value: {
+          id: 'log-' + crypto.randomUUID(), merchantId: auth.merchant.id,
+          actorUserId: auth.user.id, actorName: auth.user.fullName,
+          action: 'ai_draft.extracted', entityType: 'ai_draft', entityId: draftId,
+          summary: 'Extracted editable order draft (' + extracted.detectedLanguage + '; ' + extracted.missingFields.length + ' missing fields)',
+          createdAt,
+        },
+      },
+    ]);
     return c.json({ draft: { draftId, ...extracted } });
   } catch {
     return c.json({ error: 'Unable to parse the message right now. Please try again or use manual order entry.', code: 'AI_UPSTREAM_ERROR' }, 502);
