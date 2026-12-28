@@ -38,7 +38,7 @@ if (!appOrigin) {
   }
 }
 
-for (const migration of ['migrations/0001_initial.sql', 'migrations/0002_cloudflare_runtime.sql']) {
+for (const migration of ['migrations/0001_initial.sql', 'migrations/0002_cloudflare_runtime.sql', 'migrations/0003_transaction_guard.sql']) {
   if (!fs.existsSync(path.resolve(migration))) errors.push(`Required migration is missing: ${migration}`);
 }
 
