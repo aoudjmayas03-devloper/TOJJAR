@@ -100,3 +100,77 @@ test('public order tracking requires the full matching phone number', async () =
   const full = await app.request('/api/storefront/track/TJ-DEMO-1001?phone=0552481904', {}, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
   assert.equal(full.status, 200);
 });
+
+
+test('AI order draft endpoint requires an authenticated merchant session', async () => {
+  const DB = new FakeD1();
+  const response = await app.request('/api/ai/order-draft', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'Salam, bghit hoodie taille M' }),
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com', GEMINI_API_KEY: 'test-key' });
+  assert.equal(response.status, 401);
+});
+
+test('AI order draft validates message length before calling Gemini', async () => {
+  const DB = new FakeD1();
+  const login = await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const { token } = await login.json() as { token: string };
+  const response = await app.request('/api/ai/order-draft', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'hi' }),
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com', GEMINI_API_KEY: 'test-key' });
+  assert.equal(response.status, 400);
+});
+
+test('AI order draft reports a missing Gemini secret without exposing internals', async () => {
+  const DB = new FakeD1();
+  const login = await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const { token } = await login.json() as { token: string };
+  const response = await app.request('/api/ai/order-draft', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'Salam, bghit hoodie taille M' }),
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 503);
+  const payload = await response.json() as { code: string };
+  assert.equal(payload.code, 'AI_NOT_CONFIGURED');
+});
+
+test('AI order draft calls Gemini, normalizes unknown fields, and stores a merchant-scoped draft', async () => {
+  const DB = new FakeD1();
+  const login = await app.request('/api/auth/demo', { method: 'POST' }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  const { token } = await login.json() as { token: string };
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = '';
+  let requestedKey = '';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    requestedUrl = String(input);
+    requestedKey = new Headers(init?.headers).get('x-goog-api-key') ?? '';
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: JSON.stringify({
+        customerName: 'Amine Bensaid', phone: '0554129901', wilaya: 'Alger',
+        commune: 'Hydra', address: null, productName: 'Casbah Heavyweight Hoodie',
+        size: 'M', color: 'Midnight Navy', quantity: 2, notes: null,
+        missingFields: [], ambiguities: [], detectedLanguage: 'Darija / French',
+        confidenceNotes: ['Name and phone were explicit.'],
+      }) }] } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  try {
+    const response = await app.request('/api/ai/order-draft', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Bonjour, Amine Bensaid, 0554129901, Alger Hydra, 2 hoodies M navy.' }),
+    }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com', GEMINI_API_KEY: 'test-gemini-secret' });
+    assert.equal(response.status, 200);
+    const payload = await response.json() as { draft: { draftId: string; customerName: string; address: string | null; missingFields: string[] } };
+    assert.equal(payload.draft.customerName, 'Amine Bensaid');
+    assert.equal(payload.draft.address, null);
+    assert.ok(payload.draft.missingFields.includes('address'));
+    assert.match(payload.draft.draftId, /^aid-/);
+    assert.match(requestedUrl, /gemini-2\.5-flash:generateContent$/);
+    assert.equal(requestedKey, 'test-gemini-secret');
+    assert.ok(DB.records.some((row) => row.collection === 'aiDrafts' && row.id === payload.draft.draftId));
+    assert.ok(DB.records.some((row) => row.collection === 'auditLogs'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
