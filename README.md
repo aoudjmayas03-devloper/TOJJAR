@@ -13,9 +13,9 @@ TOJJAR is a multilingual commerce workspace for merchants, with order management
 
 The `cloudflare-native` branch contains the Hono Worker, static asset binding, D1 repository and migrations, and Cloudflare deployment commands.
 
-Implemented Worker endpoints include public plans/contact/profit estimation, registration/login/logout/session lookup, product CRUD, expense CRUD, customer/activity reads, dashboard summary, and tenant-scoped order list/detail. The demo login endpoint and storefront/order-write workflows are not yet migrated. Profile settings and JSON data export have now been ported.
+Implemented Worker endpoints include public plans/contact/profit estimation, registration/login/logout/session lookup, product CRUD, expense CRUD, customer/activity reads, dashboard summary, and tenant-scoped order list/detail. The demo login endpoint, storefront catalog/order submission/tracking, order creation/status updates, profile settings, and JSON data export have been ported.
 
-New Worker registrations use PBKDF2-SHA-256 password hashes and persistent hashed session tokens. The public calculator, contact, registration, and login endpoints use D1-backed rate limiting. The migration is **not production-ready**: demo and legacy data import, storefront, dashboard, commerce CRUD, password-reset/verification, and AI routes still need to be ported and tested. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
+New Worker registrations use PBKDF2-SHA-256 password hashes and persistent hashed session tokens. The public calculator, contact, registration, and login endpoints use D1-backed rate limiting. The migration is **not production-ready**: existing merchant data import, legacy scrypt password compatibility, password-reset/verification delivery, complete route-parity verification, and comprehensive end-to-end tests remain pending. The AI route is implemented and unit-tested with a mocked Gemini response; live service activation and policy eligibility have not been verified. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
 
 See [worker/README.md](worker/README.md) and [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) for setup, deployment safeguards, and remaining work.
 
