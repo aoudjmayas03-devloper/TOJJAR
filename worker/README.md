@@ -43,6 +43,6 @@ Unmigrated API routes deliberately return HTTP 501. The old Express API is not s
 - Local Worker: `npm run dev:cloudflare`
 - Build frontend assets: `npm run build:cloudflare`
 - Validate deployment configuration: `npm run preflight:cloudflare`
-- Deploy Worker + assets (blocked while placeholders remain): `npm run deploy:cloudflare`
+- Deploy Worker + assets after migrations, route parity, and security checks are complete: `npm run deploy:cloudflare`
 
 Do not direct production users to this branch until every required API route, authentication, data import, and end-to-end flow has passed tests.
