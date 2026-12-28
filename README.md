@@ -13,13 +13,17 @@ TOJJAR is a multilingual commerce workspace for merchants, with order management
 
 The `cloudflare-native` branch contains the Hono Worker, static asset binding, D1 repository and migrations, and Cloudflare deployment commands.
 
-The following Worker endpoints are implemented:
+Implemented Worker endpoints:
 - `GET /api/health`
 - `GET /api/public/plans`
 - `POST /api/public/profit-estimate`
 - `POST /api/public/contact`
+- `POST /api/auth/register`
+- `POST /api/auth/login`
+- `POST /api/auth/logout`
+- `GET /api/auth/me`
 
-The public calculator and contact endpoints use D1-backed rate limiting. The migration is **not production-ready**: authentication, merchant data import, storefront, dashboard, commerce CRUD, and AI routes still need to be ported and tested. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
+New Worker registrations use PBKDF2-SHA-256 password hashes and persistent hashed session tokens. The public calculator, contact, registration, and login endpoints use D1-backed rate limiting. The migration is **not production-ready**: demo and legacy data import, storefront, dashboard, commerce CRUD, password-reset/verification, and AI routes still need to be ported and tested. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
 
 See [worker/README.md](worker/README.md) for the exact setup and remaining work.
 
