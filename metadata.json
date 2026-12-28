@@ -1,0 +1,6 @@
+{
+  "name": "TOJJAR",
+  "description": "TOJJAR — Digital commerce platform for merchants and customers with order, inventory, profit tracking, and Darija AI order drafting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
