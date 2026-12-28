@@ -31,5 +31,11 @@ jobs:
         run: npx wrangler d1 migrations apply tojjar-db --local
       - name: Verify local D1 migration state
         run: npx wrangler d1 migrations list tojjar-db --local
+      - name: Smoke-test relational and runtime D1 tables
+        run: npx wrangler d1 execute tojjar-db --local --file=scripts/d1-smoke.sql
+      - name: Check D1 foreign keys and database integrity
+        run: |
+          npx wrangler d1 execute tojjar-db --local --command="PRAGMA foreign_key_check;"
+          npx wrangler d1 execute tojjar-db --local --command="PRAGMA integrity_check;"
       - name: Cloudflare frontend build
         run: npm run build:cloudflare
