@@ -14,6 +14,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - PBKDF2-SHA-256 password hashes for new Worker registrations; opaque session tokens are SHA-256 hashed before D1 storage.
 - D1-backed fixed-window rate limiting for public calculator, contact, registration, and login endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
+- Merchant product CRUD, expense CRUD, customer listing, and activity log listing.
+- Dashboard summary with period KPIs, profit estimates, channel and wilaya breakdowns, daily series, and top products.
 
 ## Still pending
 
@@ -21,7 +23,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Compatibility or reset plan for legacy Express scrypt password hashes.
 - Demo login, password-reset delivery, and account verification workflows.
 - Storefront product/order/tracking routes.
-- Dashboard, product, order, expense, customer, activity, settings, export, and AI routes.
+- Order list/detail/create/update routes.
+- Settings/profile updates, data export, and AI order-draft extraction.
 - Worker integration tests, tenant-isolation tests, and end-to-end tests.
 
 Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
