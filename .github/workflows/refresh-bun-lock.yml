@@ -7,6 +7,7 @@ on:
     paths:
       - package.json
       - bun.lock
+      - .github/workflows/refresh-bun-lock.yml
 
 permissions:
   contents: write
