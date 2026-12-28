@@ -17,6 +17,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Dashboard summary, merchant product CRUD, expense CRUD, customer/activity reads, and tenant-scoped order list/detail.
 - Merchant product CRUD, expense CRUD, customer listing, activity log listing, and dashboard summary.
 - Tenant-scoped order list and order detail routes.
+- Merchant profile read/update and merchant-scoped JSON data export.
 - Dashboard summary with period KPIs, profit estimates, channel and wilaya breakdowns, daily series, and top products.
 
 ## Still pending
@@ -26,7 +27,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Demo login, password-reset delivery, and account verification workflows.
 - Storefront product/order/tracking routes.
 - Order create/update routes.
-- Settings/profile updates, data export, and AI order-draft extraction.
+- Demo login and demo data import.
+- Storefront product/order/tracking routes, order creation/update, and AI order-draft extraction.
 - Worker integration tests, tenant-isolation tests, and end-to-end tests.
 
 Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
