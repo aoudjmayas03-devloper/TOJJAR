@@ -2,7 +2,7 @@
 
 This project is being prepared for one Cloudflare Worker serving both the Vite frontend assets and the Hono API, with Cloudflare D1 as the database.
 
-**Do not deploy this branch to production yet.** The Worker API is only partially migrated. In particular, password reset/verification, legacy account migration, complete route parity, settings, and data import remain pending. The existing Express application and `main` branch remain the reference until route parity and migration tests are complete.
+**Do not deploy this branch to production yet.** The Worker API is only partially migrated. In particular, password reset/verification delivery, legacy account migration, complete route-parity verification, and data import remain pending. Profile settings and export routes are implemented, but still require end-to-end validation. The existing Express application and `main` branch remain the reference until route parity and migration tests are complete.
 
 ## What has been prepared
 
@@ -38,7 +38,7 @@ It first checks that a real D1 UUID and HTTPS `APP_ORIGIN` are configured, then 
 
 Do not run it until all of the following are true:
 
-- All frontend-used API routes have been ported and tested on the Worker.
+- All frontend-used API routes have been inventoried, ported, and tested on the Worker; any intentionally unsupported route has an explicit product decision.
 - Demo login and legacy account migration are resolved.
 - Existing merchant and demo data have been imported and verified.
 - Order, storefront, tracking, AI, settings, and export workflows have end-to-end tests. AI route tests currently use a mocked Gemini response; verify the real secret and live API in a non-production environment before launch.
@@ -48,7 +48,7 @@ Do not run it until all of the following are true:
 
 ## Secrets
 
-Never commit API keys, account tokens, or `.dev.vars`. Add secrets only when a migrated route actually needs them, using Wrangler's secret management. AI order extraction is now ported. Add the key with `npx wrangler secret put GEMINI_API_KEY`; never commit the key or a `.dev.vars` file.
+Never commit API keys, account tokens, or `.dev.vars`. Add secrets only when a migrated route actually needs them, using Wrangler's secret management. AI order extraction is ported, but the upstream call is not live-tested. Do not add `GEMINI_API_KEY` until Google eligibility and app-audience terms are confirmed. If approved, use Wrangler secret management; never commit the key or `.dev.vars`.
 
 ## CI behavior
 
