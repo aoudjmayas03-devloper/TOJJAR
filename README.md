@@ -11,11 +11,17 @@ TOJJAR is a multilingual commerce workspace for merchants, with order management
 
 ## Current Cloudflare migration status
 
-The `cloudflare-native` branch contains the initial Hono Worker, static asset binding, D1 repository adapter, D1 migration, and Cloudflare deployment commands.
+The `cloudflare-native` branch contains the Hono Worker, static asset binding, D1 repository and migrations, and Cloudflare deployment commands.
 
-**This is an engineering branch, not yet a production-ready replacement.** Only `GET /api/health` is implemented in the Worker at this stage. Other API paths intentionally return HTTP 501 until their existing Express behavior has been ported and tested. Do not switch the production domain to this branch yet.
+The following Worker endpoints are implemented:
+- `GET /api/health`
+- `GET /api/public/plans`
+- `POST /api/public/profit-estimate`
+- `POST /api/public/contact`
 
-See [worker/README.md](worker/README.md) for the exact setup and current limitations.
+The public calculator and contact endpoints use D1-backed rate limiting. The migration is **not production-ready**: authentication, merchant data import, storefront, dashboard, commerce CRUD, and AI routes still need to be ported and tested. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
+
+See [worker/README.md](worker/README.md) for the exact setup and remaining work.
 
 ## Cloudflare commands
 
@@ -32,7 +38,7 @@ npm run build:cloudflare
 npm run deploy:cloudflare
 ```
 
-The Cloudflare health endpoint is `/api/health`.
+Do not deploy this migration branch to production until all required endpoints and data migration are complete.
 
 ## Existing local Express development
 
