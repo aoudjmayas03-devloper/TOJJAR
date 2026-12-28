@@ -20,7 +20,7 @@ async function derivePassword(password: string, salt: Uint8Array, iterations: nu
     ['deriveBits']
   );
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    { name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(salt), iterations },
     material,
     256
   );
