@@ -1,3 +1,8 @@
+export type D1RecordWrite = {
+  collection: string;
+  value: { id: string; merchantId?: string; createdAt?: string };
+};
+
 export class D1Repository {
   constructor(private readonly db: D1Database) {}
 
@@ -16,10 +21,24 @@ export class D1Repository {
     return result.results.map((row) => JSON.parse(row.payload) as T);
   }
 
-  async put<T extends { id: string; merchantId?: string; createdAt?: string }>(collection: string, value: T): Promise<void> {
-    await this.db.prepare(
+  private putStatement<T extends { id: string; merchantId?: string; createdAt?: string }>(collection: string, value: T) {
+    return this.db.prepare(
       'INSERT INTO app_records (collection, id, merchant_id, payload, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, COALESCE(?5, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP) ON CONFLICT(collection, id) DO UPDATE SET merchant_id = excluded.merchant_id, payload = excluded.payload, updated_at = CURRENT_TIMESTAMP'
-    ).bind(collection, value.id, value.merchantId ?? null, JSON.stringify(value), value.createdAt ?? null).run();
+    ).bind(collection, value.id, value.merchantId ?? null, JSON.stringify(value), value.createdAt ?? null);
+  }
+
+  async put<T extends { id: string; merchantId?: string; createdAt?: string }>(collection: string, value: T): Promise<void> {
+    await this.putStatement(collection, value).run();
+  }
+
+  /**
+   * Persist a related group of records in one D1 batch. D1 executes batch
+   * statements transactionally, so an order cannot be saved without its
+   * associated customer/product snapshots/audit record if any statement fails.
+   */
+  async putMany(records: D1RecordWrite[]): Promise<void> {
+    if (records.length === 0) return;
+    await this.db.batch(records.map(({ collection, value }) => this.putStatement(collection, value)));
   }
 
   async delete(collection: string, id: string, merchantId?: string): Promise<boolean> {
