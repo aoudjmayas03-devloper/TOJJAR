@@ -502,7 +502,7 @@ app.post('/api/orders', requireAuth, async (c) => {
       if (!product || product.merchantId !== merchantId) return c.json({ error: 'Selected product not found.' }, 400);
     }
     let variantLabel = input.variantLabelSnapshot;
-    let cost = input.unitCostSnapshotDzd ?? product?.purchaseCostDzd ?? null;
+    let cost = product ? product.purchaseCostDzd : (input.unitCostSnapshotDzd ?? null);
     if (product && input.productVariantId) {
       const variant = product.variants.find((v) => v.id === input.productVariantId);
       if (!variant) return c.json({ error: 'Selected product variant not found.' }, 400);
@@ -531,7 +531,7 @@ app.post('/api/orders', requireAuth, async (c) => {
     };
   }
   const order: Order = {
-    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8) + '-' + crypto.randomUUID().slice(0, 4).toUpperCase(), merchantId, customerId: customer.id,
+    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8) + '-' + crypto.randomUUID().slice(0, 4).toUpperCase() + '-' + crypto.randomUUID().slice(0, 4).toUpperCase(), merchantId, customerId: customer.id,
     customerName: parsed.data.customerName, customerPhone: parsed.data.customerPhone,
     customerWilaya: parsed.data.customerWilaya, customerCommune: parsed.data.customerCommune,
     customerAddress: parsed.data.customerAddress, source: parsed.data.source, status: 'to_confirm',
@@ -650,7 +650,7 @@ app.post('/api/storefront/orders', async (c) => {
   };
   const totals = calculateOrderTotals(orderItems, 0, merchant.defaultDeliveryFeeDzd);
   const order: Order = {
-    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8), merchantId: merchant.id, customerId: customer.id,
+    id: newId('ord'), orderNumber: 'TJ-' + Date.now().toString().slice(-8) + '-' + crypto.randomUUID().slice(0, 4).toUpperCase(), merchantId: merchant.id, customerId: customer.id,
     customerName: parsed.data.customerName, customerPhone: parsed.data.customerPhone, customerWilaya: parsed.data.customerWilaya,
     customerCommune: parsed.data.customerCommune, customerAddress: parsed.data.customerAddress, source: 'storefront',
     status: 'to_confirm', paymentStatus: 'pending_cod', deliveryStatus: 'pending', ...totals,
