@@ -22,6 +22,15 @@ app.use('/api/*', async (c, next) => {
 app.use('*', secureHeaders());
 app.use('/api/*', async (c, next) => { c.set('repository', new D1Repository(c.env.DB)); await next(); });
 
+async function checkRateLimit(c: { req: { header(name: string): string | undefined }; get(key: 'repository'): D1Repository }, bucket: string, limit: number, windowMs: number): Promise<boolean> {
+  const ip = c.req.header('cf-connecting-ip') ?? 'unknown';
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ip));
+  const clientKey = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  const now = Date.now();
+  const windowStart = Math.floor(now / windowMs) * windowMs;
+  return c.get('repository').consumeRateLimit(bucket, clientKey, windowStart, limit);
+}
+
 app.get('/api/health', async (c) => {
   try {
     await c.env.DB.prepare('SELECT 1').first();
@@ -48,6 +57,9 @@ const profitEstimateSchema = z.object({
 });
 
 app.post('/api/public/profit-estimate', async (c) => {
+  if (!(await checkRateLimit(c, 'profit-estimate', 60, 60_000))) {
+    return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  }
   let body: unknown;
   try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
   const parsed = profitEstimateSchema.safeParse(body);
@@ -82,6 +94,26 @@ app.post('/api/public/profit-estimate', async (c) => {
     productCostsDzd, adsCostDzd, packagingCostDzd, sellerShippingCostDzd, otherExpensesDzd,
     estimatedNetProfitDzd, marginPercent, incompleteData: missingFields.length > 0, missingFields,
   });
+});
+
+const contactSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(120),
+  subject: z.string().trim().min(2).max(120),
+  message: z.string().trim().min(10).max(1500),
+});
+
+app.post('/api/public/contact', async (c) => {
+  if (!(await checkRateLimit(c, 'contact', 10, 60_000))) {
+    return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  }
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = contactSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Please complete all required fields.' }, 400);
+  const contact = { id: `cnt-${crypto.randomUUID()}`, ...parsed.data, createdAt: new Date().toISOString() };
+  await c.get('repository').put('contacts', contact);
+  return c.json({ ok: true }, 201);
 });
 
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
