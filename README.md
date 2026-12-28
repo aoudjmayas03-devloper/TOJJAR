@@ -13,27 +13,19 @@ TOJJAR is a multilingual commerce workspace for merchants, with order management
 
 The `cloudflare-native` branch contains the Hono Worker, static asset binding, D1 repository and migrations, and Cloudflare deployment commands.
 
-Implemented Worker endpoints:
-- `GET /api/health`
-- `GET /api/public/plans`
-- `POST /api/public/profit-estimate`
-- `POST /api/public/contact`
-- `POST /api/auth/register`
-- `POST /api/auth/login`
-- `POST /api/auth/logout`
-- `GET /api/auth/me`
+Implemented Worker endpoints include public plans/contact/profit estimation, registration/login/logout/session lookup, product CRUD, expense CRUD, customer/activity reads, dashboard summary, and tenant-scoped order list/detail. The demo login endpoint and storefront/order-write workflows are not yet migrated.
 
 New Worker registrations use PBKDF2-SHA-256 password hashes and persistent hashed session tokens. The public calculator, contact, registration, and login endpoints use D1-backed rate limiting. The migration is **not production-ready**: demo and legacy data import, storefront, dashboard, commerce CRUD, password-reset/verification, and AI routes still need to be ported and tested. Unmigrated API paths intentionally return HTTP 501. The production `main` branch remains unchanged.
 
-See [worker/README.md](worker/README.md) for the exact setup and remaining work.
+See [worker/README.md](worker/README.md) and [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) for setup, deployment safeguards, and remaining work.
 
 ## Cloudflare commands
 
-1. Create a D1 database named `tojjar-db` and copy its database ID into `wrangler.toml`.
-2. Apply migrations: `npx wrangler d1 migrations apply tojjar-db --remote`.
-3. Set `APP_ORIGIN` to the deployed site origin.
-4. Add AI credentials as Worker secrets only; never commit them.
-5. Run:
+1. Follow [CLOUDFLARE_DEPLOYMENT.md](CLOUDFLARE_DEPLOYMENT.md) to create D1 and configure Wrangler.
+2. Run `npm run preflight:cloudflare` and apply the versioned D1 migrations.
+3. Deploy only after route parity, data import, and end-to-end testing are complete.
+
+The guarded deploy command is:
 
 ```bash
 npm install
