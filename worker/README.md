@@ -8,15 +8,18 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Static frontend asset fallback served by the same Worker.
 - D1 connectivity check at `GET /api/health`.
 - Public plans at `GET /api/public/plans`.
-- Public profit estimator at `POST /api/public/profit-estimate`, with the existing validation limits and response fields.
+- Public profit estimator at `POST /api/public/profit-estimate`.
 - Public contact submission at `POST /api/public/contact`, persisted to D1.
-- D1-backed fixed-window rate limiting for public calculator and contact endpoints. Client IPs are SHA-256 hashed before storage.
+- Registration, login, logout, and current-session lookup.
+- PBKDF2-SHA-256 password hashes for new Worker registrations; opaque session tokens are SHA-256 hashed before D1 storage.
+- D1-backed fixed-window rate limiting for public calculator, contact, registration, and login endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
 
 ## Still pending
 
-- Authentication, password hashing compatibility, and persistent session lifecycle.
-- Demo tenant and existing data import into D1.
+- Import demo tenant and existing merchant data into D1.
+- Compatibility or reset plan for legacy Express scrypt password hashes.
+- Demo login, password-reset delivery, and account verification workflows.
 - Storefront product/order/tracking routes.
 - Dashboard, product, order, expense, customer, activity, settings, export, and AI routes.
 - Worker integration tests, tenant-isolation tests, and end-to-end tests.
