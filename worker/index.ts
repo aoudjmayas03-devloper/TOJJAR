@@ -4,7 +4,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
 import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
-import { D1Repository } from './repository';
+import { ConcurrentWriteError, D1Repository } from './repository';
 import { calculateMerchantProfit, calculateOrderTotals, canTransitionOrderStatus, isProductLowStock, sanitizeImageUrl, sanitizeUntrustedMessage } from '../src/lib/commerce';
 import type { Product, Customer, Order, OrderItem, Expense, AuditLog, DashboardSummary, OrderSource, OrderStatus, PaymentStatus, DeliveryStatus } from '../src/types';
 
@@ -611,11 +611,13 @@ app.post('/api/orders', requireAuth, async (c) => {
   const merchantId = auth.merchant.id;
   const normalizedItems: OrderItem[] = [];
   const changedProducts = new Map<string, Product>();
+  const originalProducts = new Map<string, Product>();
   for (const input of parsed.data.items) {
     let product: Product | null = null;
     if (input.productId) {
       product = changedProducts.get(input.productId) ?? await repository.get<Product>('products', input.productId);
       if (!product || product.merchantId !== merchantId) return c.json({ error: 'Selected product not found.' }, 400);
+      if (!originalProducts.has(product.id)) originalProducts.set(product.id, structuredClone(product));
     }
     let variantLabel = input.variantLabelSnapshot;
     let cost = product ? product.purchaseCostDzd : (input.unitCostSnapshotDzd ?? null);
@@ -667,12 +669,21 @@ app.post('/api/orders', requireAuth, async (c) => {
     order.id,
     'Created order ' + order.orderNumber + ' for ' + order.customerName,
   );
-  await repository.putMany([
-    { collection: 'customers', value: customer },
-    ...Array.from(changedProducts.values(), (product) => ({ collection: 'products', value: product })),
-    { collection: 'orders', value: order },
-    { collection: 'auditLogs', value: auditLog },
-  ]);
+  try {
+    await repository.putMany([
+      { collection: 'customers', value: customer },
+      ...Array.from(changedProducts.values(), (product) => ({
+        collection: 'products', value: product, expectedValue: originalProducts.get(product.id),
+      })),
+      { collection: 'orders', value: order },
+      { collection: 'auditLogs', value: auditLog },
+    ]);
+  } catch (error) {
+    if (error instanceof ConcurrentWriteError) {
+      return c.json({ error: 'Inventory changed while this order was being created. Refresh the products and try again.' }, 409);
+    }
+    throw error;
+  }
   return c.json({ order }, 201);
 });
 
@@ -753,9 +764,11 @@ app.post('/api/storefront/orders', async (c) => {
   const allProducts = await repository.list<Product>('products', merchant.id);
   const orderItems: OrderItem[] = [];
   const changed = new Map<string, Product>();
+  const originalProducts = new Map<string, Product>();
   for (const requested of parsed.data.items) {
     const product = allProducts.find((p) => p.id === requested.productId && p.active);
     if (!product) return c.json({ error: 'One of the selected items is no longer available.' }, 400);
+    if (!originalProducts.has(product.id)) originalProducts.set(product.id, structuredClone(product));
     const variant = product.variants.find((v) => v.id === requested.productVariantId);
     if (!variant) return c.json({ error: 'Selected product variant not found.' }, 400);
     if (variant.stockQuantity < requested.quantity) return c.json({ error: 'Insufficient stock for ' + product.name + '.' }, 409);
@@ -791,12 +804,21 @@ app.post('/api/storefront/orders', async (c) => {
     action: 'order.created', entityType: 'order', entityId: order.id,
     summary: 'New COD storefront order ' + order.orderNumber, createdAt: now,
   };
-  await repository.putMany([
-    { collection: 'customers', value: customer },
-    ...Array.from(changed.values(), (product) => ({ collection: 'products', value: product })),
-    { collection: 'orders', value: order },
-    { collection: 'auditLogs', value: auditLog },
-  ]);
+  try {
+    await repository.putMany([
+      { collection: 'customers', value: customer },
+      ...Array.from(changed.values(), (product) => ({
+        collection: 'products', value: product, expectedValue: originalProducts.get(product.id),
+      })),
+      { collection: 'orders', value: order },
+      { collection: 'auditLogs', value: auditLog },
+    ]);
+  } catch (error) {
+    if (error instanceof ConcurrentWriteError) {
+      return c.json({ error: 'Inventory changed while checkout was processing. Refresh the store and try again.' }, 409);
+    }
+    throw error;
+  }
   return c.json({ orderNumber: order.orderNumber, status: order.status, totalDzd: order.totalDzd,
     deliveryFeeDzd: order.deliveryFeeDzd, customerWilaya: order.customerWilaya }, 201);
 });
