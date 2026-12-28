@@ -6,7 +6,7 @@ import type { MiddlewareHandler } from 'hono';
 import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
 import { D1Repository } from './repository';
 import { sanitizeImageUrl } from '../lib/commerce';
-import type { Product } from '../src/types';
+import type { Product, Customer, Order, Expense, AuditLog } from '../src/types';
 
 export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
 interface StoredUser {
@@ -395,6 +395,101 @@ app.delete('/api/products/:id', requireAuth, async (c) => {
   await recordAudit(c, 'product.archived', product.id, 'Archived product "' + product.name + '"');
   return c.json({ ok: true });
 });
+
+const expenseSchema = z.object({
+  category: z.enum(['ads', 'packaging', 'shipping', 'software', 'returns', 'other']),
+  amountDzd: z.number().int().min(1).max(10_000_000),
+  expenseDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  orderId: z.string().nullable().optional().default(null),
+  note: z.string().trim().max(280).optional().default(''),
+});
+
+async function recordMerchantAudit(
+  c: { get(key: 'repository'): D1Repository; get(key: 'auth'): AuthContext },
+  action: string,
+  entityType: string,
+  entityId: string | null,
+  summary: string,
+): Promise<void> {
+  const auth = c.get('auth');
+  const log: AuditLog = {
+    id: 'log-' + crypto.randomUUID(),
+    merchantId: auth.merchant.id,
+    actorUserId: auth.user.id,
+    actorName: auth.user.fullName,
+    action,
+    entityType,
+    entityId,
+    summary,
+    createdAt: new Date().toISOString(),
+  };
+  await c.get('repository').put('auditLogs', log);
+}
+
+app.get('/api/expenses', requireAuth, async (c) => {
+  const expenses = await c.get('repository').list<Expense>('expenses', c.get('auth').merchant.id);
+  return c.json({ expenses });
+});
+
+app.post('/api/expenses', requireAuth, async (c) => {
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = expenseSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Invalid expense fields.' }, 400);
+  const auth = c.get('auth');
+  const expense: Expense = {
+    id: 'exp-' + crypto.randomUUID(),
+    merchantId: auth.merchant.id,
+    category: parsed.data.category,
+    amountDzd: parsed.data.amountDzd,
+    expenseDate: parsed.data.expenseDate,
+    orderId: parsed.data.orderId ?? null,
+    note: parsed.data.note,
+    createdAt: new Date().toISOString(),
+  };
+  await c.get('repository').put('expenses', expense);
+  await recordMerchantAudit(c, 'expense.added', 'expense', expense.id, `Logged ${expense.category} expense: ${expense.amountDzd} DA`);
+  return c.json({ expense }, 201);
+});
+
+app.delete('/api/expenses/:id', requireAuth, async (c) => {
+  const auth = c.get('auth');
+  const repository = c.get('repository');
+  const expense = await repository.get<Expense>('expenses', c.req.param('id'));
+  if (!expense || expense.merchantId !== auth.merchant.id) return c.json({ error: 'Expense not found.' }, 404);
+  const deleted = await repository.delete('expenses', expense.id, auth.merchant.id);
+  if (!deleted) return c.json({ error: 'Expense not found.' }, 404);
+  await recordMerchantAudit(c, 'expense.deleted', 'expense', expense.id, `Removed ${expense.category} expense (${expense.amountDzd} DA)`);
+  return c.json({ ok: true });
+});
+
+app.get('/api/customers', requireAuth, async (c) => {
+  const merchantId = c.get('auth').merchant.id;
+  const repository = c.get('repository');
+  const [customers, orders] = await Promise.all([
+    repository.list<Customer>('customers', merchantId),
+    repository.list<Order>('orders', merchantId),
+  ]);
+  const customersWithTotals = customers.map((customer) => {
+    const customerOrders = orders.filter((order) => order.merchantId === merchantId && order.customerId === customer.id);
+    const deliveredTotalDzd = customerOrders
+      .filter((order) => order.status === 'delivered')
+      .reduce((sum, order) => sum + order.totalDzd, 0);
+    return {
+      ...customer,
+      orderCount: customerOrders.length,
+      deliveredTotalDzd,
+      lastOrderAt: customerOrders[0]?.createdAt ?? customer.createdAt,
+    };
+  });
+  return c.json({ customers: customersWithTotals });
+});
+
+app.get('/api/activity', requireAuth, async (c) => {
+  const logs = await c.get('repository').list<AuditLog>('auditLogs', c.get('auth').merchant.id);
+  return c.json({ logs: logs.slice(0, 60) });
+});
+
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
 app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
