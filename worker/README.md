@@ -25,11 +25,11 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 
 - Import existing production merchant data into D1 (the demo workspace is now seeded on first demo login).
 - Import existing users/auth rows consistently so first-login legacy scrypt-to-PBKDF2 upgrade can be used for production accounts.
-- Password-reset delivery and account verification workflows.
+- Password-reset email delivery and account verification workflows. The two password-recovery API paths currently return an explicit HTTP 503 (`ACCOUNT_RECOVERY_NOT_CONFIGURED`) rather than pretending a reset email was sent.
 - Full Worker integration and end-to-end tests across commerce flows. AI route tests currently mock Gemini and cover authentication, input validation, missing-secret handling, response normalization, and D1 persistence; no live Gemini request has been performed.
 - Verify route parity against every API endpoint used by the frontend, including intentional 501 responses, before production.
 
-Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
+Unmigrated API routes deliberately return HTTP 501. Password-recovery routes are an explicit exception: they return HTTP 503 with `ACCOUNT_RECOVERY_NOT_CONFIGURED` until secure token generation, email delivery, and verification are implemented. The old Express API is not silently proxied or treated as a working Workers API.
 
 ## Cloudflare setup
 
