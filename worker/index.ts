@@ -1262,6 +1262,14 @@ app.post('/api/ai/order-draft', requireAuth, async (c) => {
   }
 });
 
+// Keep the existing recovery UI honest until a real, secure email-delivery flow is configured.
+const recoveryUnavailable = {
+  error: 'Password recovery is not available yet. Please contact TOJJAR support through the official contact page; do not share your password or verification codes.',
+  code: 'ACCOUNT_RECOVERY_NOT_CONFIGURED',
+};
+app.post('/api/auth/forgot-password', (c) => c.json(recoveryUnavailable, 503));
+app.post('/api/auth/reset-password', (c) => c.json(recoveryUnavailable, 503));
+
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
 app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
 app.onError((error, c) => {
