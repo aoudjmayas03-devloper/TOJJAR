@@ -1,3 +1,17 @@
 name = "tojjar"
+main = "worker/index.ts"
 compatibility_date = "2026-12-28"
-pages_build_output_dir = "./dist"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "tojjar-db"
+database_id = "REPLACE_WITH_CLOUDFLARE_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+APP_ORIGIN = "https://YOUR-TOJJAR-DOMAIN"
