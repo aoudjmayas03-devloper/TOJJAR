@@ -317,7 +317,7 @@ const en = {
       subtitle:
         'Paste a customer message in Algerian Darija, Arabic, French, or a mix. AI extracts only explicit details into an editable draft.',
       disclaimer:
-        'Experimental drafting aid: never auto-creates orders, never invents missing phone numbers or addresses, and always requires your review.',
+        'Experimental drafting aid: the message is sent to Google Gemini for extraction and the draft is stored in your TOJJAR workspace. It never creates an order automatically; verify every field before confirming.',
       inputLabel: 'Customer message',
       inputPlaceholder: 'Paste a DM from Instagram, Facebook, or WhatsApp...',
       samplesLabel: 'Load sample message',
@@ -849,7 +849,7 @@ const fr: Translations = {
       title: 'Assistant IA — darija algérienne',
       subtitle: 'Collez un message client en darija, arabe ou français. L’IA propose une fiche modifiable.',
       disclaimer:
-        'Aide expérimentale : ne crée jamais de commande automatiquement, n’invente aucune donnée absente et requiert toujours votre vérification.',
+        'Aide expérimentale : le message est envoyé à Google Gemini pour extraction et le brouillon est enregistré dans votre espace TOJJAR. Aucune commande n’est créée automatiquement ; vérifiez chaque champ avant confirmation.',
       inputLabel: 'Message client',
       inputPlaceholder: 'Collez un message Instagram, Facebook ou WhatsApp...',
       samplesLabel: 'Exemples rapides',
@@ -1372,7 +1372,7 @@ const ar: Translations = {
       title: 'مساعد الطلبات بالدارجة الجزائرية',
       subtitle: 'الصق رسالة الزبون بالدارجة أو العربية أو الفرنسية لاستخراج مسودة طلب قابلة للتعديل.',
       disclaimer:
-        'مساعدة تجريبية: لا تُنشئ أي طلب تلقائياً، ولا تخترع أرقاماً أو عناوين غير موجودة، وتحتاج دائماً لمراجعتك.',
+        'مساعدة تجريبية: تُرسل الرسالة إلى Google Gemini لاستخراج البيانات، وتُحفظ المسودة في مساحة TOJJAR الخاصة بك. لا يُنشأ أي طلب تلقائياً؛ راجع كل معلومة قبل التأكيد.',
       inputLabel: 'رسالة الزبون',
       inputPlaceholder: 'الصق رسالة إنستغرام أو فيسبوك أو واتساب...',
       samplesLabel: 'رسائل تجريبية',
