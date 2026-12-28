@@ -427,6 +427,20 @@ async function recordMerchantAudit(
 }
 
 
+
+app.get('/api/orders', requireAuth, async (c) => {
+  const orders = await c.get('repository').list<Order>('orders', c.get('auth').merchant.id);
+  return c.json({ orders });
+});
+
+app.get('/api/orders/:id', requireAuth, async (c) => {
+  const order = await c.get('repository').get<Order>('orders', c.req.param('id'));
+  if (!order || order.merchantId !== c.get('auth').merchant.id) {
+    return c.json({ error: 'Order not found.' }, 404);
+  }
+  return c.json({ order });
+});
+
 app.get('/api/dashboard/summary', requireAuth, async (c) => {
   const merchantId = c.get('auth').merchant.id;
   const repository = c.get('repository');
