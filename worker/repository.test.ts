@@ -18,13 +18,27 @@ class FakeStatement {
     return { results: results as T[] };
   }
   async first<T>() { this.owner.last = this; return null as T | null; }
-  async run() { this.owner.last = this; return { meta: { changes: this.owner.deleteChanges } }; }
+  async run() {
+    this.owner.last = this;
+    if (this.sql.startsWith('INSERT INTO app_records')) {
+      const [collection, id, merchantId, payload] = this.values;
+      const row = { collection: String(collection), id: String(id), merchant_id: merchantId === null ? null : String(merchantId), payload: JSON.parse(String(payload)) };
+      const index = this.owner.records.findIndex((item) => item.collection === row.collection && item.id === row.id);
+      if (index >= 0) this.owner.records[index] = row; else this.owner.records.push(row);
+    }
+    return { meta: { changes: this.owner.deleteChanges } };
+  }
 }
 class FakeD1 {
-  records: Array<{ collection: string; id: string; merchant_id: string; payload: unknown }> = [];
+  records: Array<{ collection: string; id: string; merchant_id: string | null; payload: unknown }> = [];
   last: FakeStatement | null = null;
   deleteChanges = 1;
+  batchCalls = 0;
   prepare(sql: string) { return new FakeStatement(this, sql); }
+  async batch(statements: FakeStatement[]) {
+    this.batchCalls += 1;
+    return Promise.all(statements.map((statement) => statement.run()));
+  }
 }
 
 test('repository list always scopes merchant records when merchantId is supplied', async () => {
@@ -47,4 +61,26 @@ test('repository delete includes merchant ownership in the SQL predicate', async
   assert.equal(deleted, true);
   assert.match(db.last?.sql ?? '', /id = \?2 AND merchant_id = \?3/);
   assert.deepEqual(db.last?.values, ['orders', 'order-from-other-tenant', 'merchant-a']);
+});
+
+
+test('repository persists related records through one D1 batch', async () => {
+  const db = new FakeD1();
+  const repository = new D1Repository(db as unknown as D1Database);
+  await repository.putMany([
+    { collection: 'customers', value: { id: 'customer-1', merchantId: 'merchant-a', createdAt: '2026-12-28T00:00:00.000Z' } },
+    { collection: 'products', value: { id: 'product-1', merchantId: 'merchant-a' } },
+    { collection: 'orders', value: { id: 'order-1', merchantId: 'merchant-a' } },
+    { collection: 'auditLogs', value: { id: 'audit-1', merchantId: 'merchant-a' } },
+  ]);
+  assert.equal(db.batchCalls, 1);
+  assert.deepEqual(db.records.map((row) => row.collection), ['customers', 'products', 'orders', 'auditLogs']);
+  assert.ok(db.records.every((row) => row.merchant_id === 'merchant-a'));
+});
+
+test('repository skips empty D1 batches', async () => {
+  const db = new FakeD1();
+  const repository = new D1Repository(db as unknown as D1Database);
+  await repository.putMany([]);
+  assert.equal(db.batchCalls, 0);
 });
