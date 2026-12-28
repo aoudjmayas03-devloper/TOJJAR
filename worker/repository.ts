@@ -29,4 +29,11 @@ export class D1Repository {
     const result = await statement.run();
     return (result.meta.changes ?? 0) > 0;
   }
+
+  async consumeRateLimit(bucket: string, clientKey: string, windowStart: number, limit: number): Promise<boolean> {
+    const row = await this.db.prepare(
+      'INSERT INTO api_rate_limits (bucket, client_key, window_start, request_count) VALUES (?1, ?2, ?3, 1) ON CONFLICT(bucket, client_key, window_start) DO UPDATE SET request_count = request_count + 1 WHERE request_count < ?4 RETURNING request_count'
+    ).bind(bucket, clientKey, windowStart, limit).first<{ request_count: number }>();
+    return row !== null;
+  }
 }
