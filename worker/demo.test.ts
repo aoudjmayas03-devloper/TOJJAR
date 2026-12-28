@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from './auth-crypto';
 
 type RecordRow = { collection: string; id: string; merchant_id: string | null; payload: string };
 type SessionRow = { token_hash: string; user_id: string; merchant_id: string; expires_at: number };
+type AuthUserRow = { email: string; user_id: string; merchant_id: string; password_hash: string; status: string };
 
 class FakeStatement {
   private values: unknown[] = [];
@@ -23,6 +24,10 @@ class FakeStatement {
       const row = this.db.records.find((item) => item.collection === this.values[0] && item.id === this.values[1]);
       return (row ? { payload: row.payload } : null) as T | null;
     }
+    if (this.sql.includes('FROM auth_users')) {
+      const row = this.db.authUsers.find((item) => item.email.toLowerCase() === String(this.values[0]).toLowerCase());
+      return (row ? { ...row } : null) as T | null;
+    }
     if (this.sql.includes('FROM auth_sessions')) {
       const row = this.db.sessions.find((item) => item.token_hash === this.values[0] && item.expires_at > Number(this.values[1]));
       return (row ? { user_id: row.user_id, merchant_id: row.merchant_id } : null) as T | null;
@@ -38,21 +43,40 @@ class FakeStatement {
     return { results: [] as T[] };
   }
   async run() {
-    if (this.sql.startsWith('INSERT INTO app_records')) {
+    if (this.sql.startsWith('INSERT INTO transaction_guard')) {
+      if (this.db.lastChanges === 0) throw new Error('CHECK constraint failed: transaction_guard.ok');
+      this.db.lastChanges = 1;
+    } else if (this.sql.startsWith('DELETE FROM transaction_guard')) {
+      this.db.lastChanges = 1;
+    } else if (this.sql.startsWith('UPDATE auth_users')) {
+      const [passwordHash, email, oldHash] = this.values;
+      const row = this.db.authUsers.find((item) => item.email.toLowerCase() === String(email).toLowerCase() && item.password_hash === oldHash);
+      if (row) row.password_hash = String(passwordHash);
+      this.db.lastChanges = row ? 1 : 0;
+    } else if (this.sql.startsWith('UPDATE app_records')) {
+      const [payload, collection, id, merchantId] = this.values;
+      const row = this.db.records.find((item) => item.collection === collection && item.id === id && item.merchant_id === merchantId);
+      if (row) row.payload = String(payload);
+      this.db.lastChanges = row ? 1 : 0;
+    } else if (this.sql.startsWith('INSERT INTO app_records')) {
       const [collection, id, merchantId, payload] = this.values;
       const index = this.db.records.findIndex((item) => item.collection === collection && item.id === id);
       const row = { collection: String(collection), id: String(id), merchant_id: merchantId ? String(merchantId) : null, payload: String(payload) };
       if (index >= 0) this.db.records[index] = row; else this.db.records.push(row);
+      this.db.lastChanges = 1;
     } else if (this.sql.startsWith('INSERT INTO auth_sessions')) {
       const [tokenHash, userId, merchantId, expiresAt] = this.values;
       this.db.sessions.push({ token_hash: String(tokenHash), user_id: String(userId), merchant_id: String(merchantId), expires_at: Number(expiresAt) });
+      this.db.lastChanges = 1;
     }
-    return { meta: { changes: 1 } };
+    return { meta: { changes: this.db.lastChanges } };
   }
 }
 class FakeD1 {
   records: RecordRow[] = [];
   sessions: SessionRow[] = [];
+  authUsers: AuthUserRow[] = [];
+  lastChanges = 0;
   limits = new Map<string, number>();
   prepare(sql: string) { return new FakeStatement(this, sql); }
   async batch(statements: FakeStatement[]) { return Promise.all(statements.map((statement) => statement.run())); }
@@ -210,4 +234,40 @@ test('new Worker password hashes use PBKDF2 and verify successfully', async () =
   assert.match(encoded, /^pbkdf2-sha256\$310000\$/);
   assert.equal(await verifyPassword('a long test password', encoded), true);
   assert.equal(await verifyPassword('another password', encoded), false);
+});
+
+
+test('successful legacy login upgrades auth index and user document together', async () => {
+  const DB = new FakeD1();
+  const salt = 'abcdef0123456789abcdef0123456789';
+  const legacyHash = salt + ':' + scryptSync('legacy account password', salt, 64).toString('hex');
+  const user = {
+    id: 'user-legacy', merchantId: 'merchant-legacy', fullName: 'Legacy User',
+    email: 'legacy@example.test', passwordHash: legacyHash, role: 'owner' as const,
+    emailVerified: true, status: 'active' as const, createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  const merchant = {
+    id: 'merchant-legacy', businessName: 'Legacy Shop', storeSlug: 'legacy-shop',
+    storeTagline: '', storefrontEnabled: false, defaultWilaya: 'Alger',
+    defaultDeliveryFeeDzd: 500, preferredLanguage: 'en' as const, planId: 'free' as const,
+    isDemo: false, createdAt: '2026-01-01T00:00:00.000Z',
+  };
+  DB.records.push(
+    { collection: 'users', id: user.id, merchant_id: merchant.id, payload: JSON.stringify(user) },
+    { collection: 'merchants', id: merchant.id, merchant_id: merchant.id, payload: JSON.stringify(merchant) },
+  );
+  DB.authUsers.push({
+    email: user.email, user_id: user.id, merchant_id: merchant.id,
+    password_hash: legacyHash, status: 'active',
+  });
+  const response = await app.request('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: user.email, password: 'legacy account password' }),
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 200);
+  assert.match(DB.authUsers[0].password_hash, /^pbkdf2-sha256\$/);
+  const storedUser = JSON.parse(DB.records.find((row) => row.collection === 'users')!.payload) as { passwordHash: string };
+  assert.equal(storedUser.passwordHash, DB.authUsers[0].password_hash);
+  assert.equal(DB.sessions.length, 1);
 });
