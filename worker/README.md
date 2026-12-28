@@ -2,14 +2,26 @@
 
 This directory is the isolated Cloudflare Workers runtime on the `cloudflare-native` branch. The existing Express server on `main` remains unchanged.
 
-## Implemented foundation
+## Implemented
 
 - Hono Worker entry point with secure response headers and origin-restricted CORS.
 - Static frontend asset fallback served by the same Worker.
 - D1 connectivity check at `GET /api/health`.
+- Public plans at `GET /api/public/plans`.
+- Public profit estimator at `POST /api/public/profit-estimate`, with the existing validation limits and response fields.
+- Public contact submission at `POST /api/public/contact`, persisted to D1.
+- D1-backed fixed-window rate limiting for public calculator and contact endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
-- D1 migration for document records and hashed session-token storage.
-- Other API routes deliberately return HTTP 501 until business logic, validation, authorization, and tests have been ported. This prevents the old Express API from being mistaken for a working Workers API.
+
+## Still pending
+
+- Authentication, password hashing compatibility, and persistent session lifecycle.
+- Demo tenant and existing data import into D1.
+- Storefront product/order/tracking routes.
+- Dashboard, product, order, expense, customer, activity, settings, export, and AI routes.
+- Worker integration tests, tenant-isolation tests, and end-to-end tests.
+
+Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
 
 ## Cloudflare setup
 
@@ -17,7 +29,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 2. Replace the placeholder `database_id` in `wrangler.toml` with its real ID.
 3. Apply migrations: `npx wrangler d1 migrations apply tojjar-db --remote`.
 4. Set `APP_ORIGIN` to the exact public TOJJAR origin.
-5. Add `GEMINI_API_KEY` as a Worker secret if/when the Workers AI route is migrated. Never commit secrets.
+5. Add `GEMINI_API_KEY` as a Worker secret when the Workers AI route is migrated. Never commit secrets.
 
 ## Commands
 
