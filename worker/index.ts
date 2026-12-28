@@ -2,10 +2,37 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
+import type { MiddlewareHandler } from 'hono';
+import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
 import { D1Repository } from './repository';
 
 export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
-type Variables = { repository: D1Repository };
+interface StoredUser {
+  id: string;
+  merchantId: string;
+  fullName: string;
+  email: string;
+  passwordHash: string;
+  role: 'owner' | 'employee' | 'admin';
+  emailVerified: boolean;
+  status: 'active' | 'suspended';
+  createdAt: string;
+}
+interface MerchantProfile {
+  id: string;
+  businessName: string;
+  storeSlug: string;
+  storeTagline: string;
+  storefrontEnabled: boolean;
+  defaultWilaya: string;
+  defaultDeliveryFeeDzd: number;
+  preferredLanguage: 'ar' | 'fr' | 'en';
+  planId: 'free' | 'starter' | 'pro' | 'business';
+  isDemo: boolean;
+  createdAt: string;
+}
+interface AuthContext { user: StoredUser; merchant: MerchantProfile; tokenHash: string; }
+type Variables = { repository: D1Repository; auth: AuthContext };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 
 const plans = [
@@ -114,6 +141,158 @@ app.post('/api/public/contact', async (c) => {
   const contact = { id: `cnt-${crypto.randomUUID()}`, ...parsed.data, createdAt: new Date().toISOString() };
   await c.get('repository').put('contacts', contact);
   return c.json({ ok: true }, 201);
+});
+
+
+const registerSchema = z.object({
+  fullName: z.string().trim().min(2).max(80),
+  businessName: z.string().trim().min(2).max(100),
+  email: z.string().trim().email().max(120),
+  password: z.string().min(8).max(128),
+  preferredLanguage: z.enum(['ar', 'fr', 'en']).optional(),
+});
+const loginSchema = z.object({
+  email: z.string().trim().email().max(120),
+  password: z.string().min(1).max(128),
+});
+
+function getUserSessionPayload(user: StoredUser, merchant: MerchantProfile) {
+  return {
+    id: user.id,
+    merchantId: user.merchantId,
+    fullName: user.fullName,
+    email: user.email,
+    role: user.role,
+    emailVerified: user.emailVerified,
+    merchant,
+  };
+}
+
+async function issueSession(c: { env: Env }, user: StoredUser): Promise<string> {
+  const token = createSessionToken();
+  const tokenHash = await hashSessionToken(token);
+  await c.env.DB.prepare(
+    'INSERT INTO auth_sessions (token_hash, user_id, merchant_id, expires_at) VALUES (?1, ?2, ?3, ?4)'
+  ).bind(tokenHash, user.id, user.merchantId, Date.now() + 3 * 24 * 60 * 60 * 1000).run();
+  return token;
+}
+
+const requireAuth: MiddlewareHandler<{ Bindings: Env; Variables: Variables }> = async (c, next) => {
+  const authorization = c.req.header('Authorization') ?? '';
+  if (!authorization.startsWith('Bearer ')) return c.json({ error: 'Authentication required.' }, 401);
+  const token = authorization.slice(7).trim();
+  if (!token || token.length > 200) return c.json({ error: 'Session expired. Please sign in again.' }, 401);
+  const tokenHash = await hashSessionToken(token);
+  const session = await c.env.DB.prepare(
+    'SELECT user_id, merchant_id FROM auth_sessions WHERE token_hash = ?1 AND expires_at > ?2'
+  ).bind(tokenHash, Date.now()).first<{ user_id: string; merchant_id: string }>();
+  if (!session) return c.json({ error: 'Session expired. Please sign in again.' }, 401);
+
+  const repository = c.get('repository');
+  const user = await repository.get<StoredUser>('users', session.user_id);
+  const merchant = await repository.get<MerchantProfile>('merchants', session.merchant_id);
+  if (!user || !merchant || user.status !== 'active' || user.merchantId !== session.merchant_id) {
+    await c.env.DB.prepare('DELETE FROM auth_sessions WHERE token_hash = ?1').bind(tokenHash).run();
+    return c.json({ error: 'Account unavailable.' }, 401);
+  }
+  c.set('auth', { user, merchant, tokenHash });
+  await next();
+};
+
+app.post('/api/auth/register', async (c) => {
+  if (!(await checkRateLimit(c, 'auth-register', 10, 60_000))) {
+    return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  }
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = registerSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Please complete all fields (password must be at least 8 characters).' }, 400);
+
+  const email = parsed.data.email.toLowerCase();
+  const merchantId = `merch-${crypto.randomUUID()}`;
+  const userId = `user-${crypto.randomUUID()}`;
+  const now = new Date().toISOString();
+  const slugBase = parsed.data.businessName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'store';
+  const merchant: MerchantProfile = {
+    id: merchantId,
+    businessName: parsed.data.businessName,
+    storeSlug: `${slugBase}-${crypto.randomUUID().slice(0, 4)}`,
+    storeTagline: '',
+    storefrontEnabled: false,
+    defaultWilaya: 'Alger',
+    defaultDeliveryFeeDzd: 500,
+    preferredLanguage: parsed.data.preferredLanguage ?? 'en',
+    planId: 'free',
+    isDemo: false,
+    createdAt: now,
+  };
+  const user: StoredUser = {
+    id: userId,
+    merchantId,
+    fullName: parsed.data.fullName,
+    email,
+    passwordHash: await hashPassword(parsed.data.password),
+    role: 'owner',
+    emailVerified: false,
+    status: 'active',
+    createdAt: now,
+  };
+  const token = createSessionToken();
+  const tokenHash = await hashSessionToken(token);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        'INSERT INTO app_records (collection, id, merchant_id, payload, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)'
+      ).bind('merchants', merchant.id, merchant.id, JSON.stringify(merchant), now),
+      c.env.DB.prepare(
+        'INSERT INTO app_records (collection, id, merchant_id, payload, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)'
+      ).bind('users', user.id, merchant.id, JSON.stringify(user), now),
+      c.env.DB.prepare(
+        'INSERT INTO auth_users (email, user_id, merchant_id, password_hash, status) VALUES (?1, ?2, ?3, ?4, ?5)'
+      ).bind(email, user.id, merchant.id, user.passwordHash, user.status),
+      c.env.DB.prepare(
+        'INSERT INTO auth_sessions (token_hash, user_id, merchant_id, expires_at) VALUES (?1, ?2, ?3, ?4)'
+      ).bind(tokenHash, user.id, merchant.id, Date.now() + 3 * 24 * 60 * 60 * 1000),
+    ]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '';
+    if (/unique|constraint/i.test(message)) return c.json({ error: 'An account with this email already exists.' }, 409);
+    throw error;
+  }
+  return c.json({ token, user: getUserSessionPayload(user, merchant) }, 201);
+});
+
+app.post('/api/auth/login', async (c) => {
+  if (!(await checkRateLimit(c, 'auth-login', 20, 60_000))) {
+    return c.json({ error: 'Too many requests. Please wait a moment and try again.' }, 429);
+  }
+  let body: unknown;
+  try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
+  const parsed = loginSchema.safeParse(body);
+  if (!parsed.success) return c.json({ error: 'Enter a valid email and password.' }, 400);
+  const row = await c.env.DB.prepare(
+    'SELECT user_id, merchant_id, password_hash, status FROM auth_users WHERE email = ?1 COLLATE NOCASE'
+  ).bind(parsed.data.email.toLowerCase()).first<{ user_id: string; merchant_id: string; password_hash: string; status: string }>();
+  if (!row || row.status !== 'active' || !(await verifyPassword(parsed.data.password, row.password_hash))) {
+    return c.json({ error: 'Invalid email or password.' }, 401);
+  }
+  const user = await c.get('repository').get<StoredUser>('users', row.user_id);
+  const merchant = await c.get('repository').get<MerchantProfile>('merchants', row.merchant_id);
+  if (!user || !merchant || user.status !== 'active' || user.merchantId !== row.merchant_id) {
+    return c.json({ error: 'Account unavailable.' }, 401);
+  }
+  const token = await issueSession(c, user);
+  return c.json({ token, user: getUserSessionPayload(user, merchant) });
+});
+
+app.post('/api/auth/logout', requireAuth, async (c) => {
+  await c.env.DB.prepare('DELETE FROM auth_sessions WHERE token_hash = ?1').bind(c.get('auth').tokenHash).run();
+  return c.json({ ok: true });
+});
+
+app.get('/api/auth/me', requireAuth, (c) => {
+  const auth = c.get('auth');
+  return c.json({ user: getUserSessionPayload(auth.user, auth.merchant) });
 });
 
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
