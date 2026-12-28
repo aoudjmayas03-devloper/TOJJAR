@@ -174,3 +174,23 @@ test('AI order draft calls Gemini, normalizes unknown fields, and stores a merch
     globalThis.fetch = originalFetch;
   }
 });
+
+test('merchant profile updates cannot grant a higher plan without billing authorization', async () => {
+  const DB = new FakeD1();
+  const login = await app.request('/api/auth/demo', { method: 'POST' }, {
+    DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com',
+  });
+  const { token } = await login.json() as { token: string };
+  const response = await app.request('/api/settings/profile', {
+    method: 'PATCH',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ businessName: 'Atelier Kenza', planId: 'business' }),
+  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  assert.equal(response.status, 200);
+  const payload = await response.json() as { user: { merchant: { planId: string; businessName: string } } };
+  assert.equal(payload.user.merchant.businessName, 'Atelier Kenza');
+  assert.equal(payload.user.merchant.planId, 'pro');
+});
