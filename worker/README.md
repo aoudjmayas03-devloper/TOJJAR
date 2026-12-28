@@ -15,8 +15,8 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - D1-backed fixed-window rate limiting for public calculator, contact, registration, and login endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
 - Dashboard summary, merchant product CRUD, expense CRUD, customer/activity reads, and tenant-scoped order list/detail.
-- Merchant product CRUD, expense CRUD, customer listing, activity log listing, and dashboard summary.
-- Tenant-scoped order list and order detail routes.
+- Tenant-scoped order creation and status updates, including order transition validation, delivery event history, customer upsert, catalog cost snapshots, and stock checks.
+- Public storefront catalog with purchase-cost fields removed, rate-limited COD order submission, server-side price/stock validation, and phone-verified order tracking.
 - Merchant profile read/update and merchant-scoped JSON data export.
 - Dashboard summary with period KPIs, profit estimates, channel and wilaya breakdowns, daily series, and top products.
 
@@ -25,10 +25,10 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - Import demo tenant and existing merchant data into D1.
 - Compatibility or reset plan for legacy Express scrypt password hashes.
 - Demo login, password-reset delivery, and account verification workflows.
-- Storefront product/order/tracking routes.
-- Order create/update routes.
 - Demo login and demo data import.
-- Storefront product/order/tracking routes, order creation/update, and AI order-draft extraction.
+- AI order-draft extraction (requires a configured Gemini secret).
+- Password-reset delivery and account verification workflows.
+- Full Worker integration and end-to-end tests; current added automated coverage includes D1 repository tenant-scoping checks.
 - Worker integration tests, tenant-isolation tests, and end-to-end tests.
 
 Unmigrated API routes deliberately return HTTP 501. The old Express API is not silently proxied or treated as a working Workers API.
@@ -37,7 +37,7 @@ Unmigrated API routes deliberately return HTTP 501. The old Express API is not s
 
 1. Follow [CLOUDFLARE_DEPLOYMENT.md](../CLOUDFLARE_DEPLOYMENT.md) to authenticate Wrangler and create the D1 database.
 2. The initial schema and runtime tables are in `migrations/0001_initial.sql` and `migrations/0002_cloudflare_runtime.sql`.
-3. Replace the placeholder `database_id` in `wrangler.toml` with the real D1 UUID and set `APP_ORIGIN` to the exact public HTTPS origin.
+3. The D1 UUID and `APP_ORIGIN` are configured in `wrangler.toml` for the intended production domain. Confirm that the domain is active and routed to this Worker before production deployment.
 4. Run `npm run preflight:cloudflare`, then apply migrations with `npx wrangler d1 migrations apply tojjar-db --remote`.
 5. Never commit secrets. Gemini credentials are not needed until the AI Worker route is migrated.
 
