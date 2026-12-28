@@ -513,7 +513,6 @@ const profilePatchSchema = z.object({
   defaultWilaya: z.string().trim().min(2).max(60).optional(),
   defaultDeliveryFeeDzd: z.number().int().min(0).max(20_000).optional(),
   preferredLanguage: z.enum(['ar', 'fr', 'en']).optional(),
-  planId: z.enum(['free', 'starter', 'pro', 'business']).optional(),
 });
 
 const expenseSchema = z.object({
@@ -996,7 +995,6 @@ app.patch('/api/settings/profile', requireAuth, async (c) => {
   if (parsed.data.defaultWilaya !== undefined) auth.merchant.defaultWilaya = parsed.data.defaultWilaya;
   if (parsed.data.defaultDeliveryFeeDzd !== undefined) auth.merchant.defaultDeliveryFeeDzd = parsed.data.defaultDeliveryFeeDzd;
   if (parsed.data.preferredLanguage !== undefined) auth.merchant.preferredLanguage = parsed.data.preferredLanguage;
-  if (parsed.data.planId !== undefined) auth.merchant.planId = parsed.data.planId;
   await Promise.all([
     repository.put('users', auth.user),
     repository.put('merchants', auth.merchant),
