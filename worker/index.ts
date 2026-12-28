@@ -3,7 +3,7 @@ import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
-import { createSessionToken, hashPassword, hashSessionToken, verifyPassword } from './auth-crypto';
+import { createSessionToken, hashPassword, hashSessionToken, isLegacyScryptHash, verifyPassword } from './auth-crypto';
 import { ConcurrentWriteError, D1Repository } from './repository';
 import { calculateMerchantProfit, calculateOrderTotals, canTransitionOrderStatus, isProductLowStock, sanitizeImageUrl, sanitizeUntrustedMessage } from '../src/lib/commerce';
 import type { Product, Customer, Order, OrderItem, Expense, AuditLog, DashboardSummary, OrderSource, OrderStatus, PaymentStatus, DeliveryStatus } from '../src/types';
@@ -391,6 +391,32 @@ app.post('/api/auth/login', async (c) => {
   if (!user || !merchant || user.status !== 'active' || user.merchantId !== row.merchant_id) {
     return c.json({ error: 'Account unavailable.' }, 401);
   }
+
+  // Upgrade legacy Express scrypt hashes after a successful login, keeping the
+  // auth lookup row and the user document in sync in one guarded D1 batch.
+  if (isLegacyScryptHash(row.password_hash)) {
+    const upgradedHash = await hashPassword(parsed.data.password);
+    user.passwordHash = upgradedHash;
+    const authGuardId = crypto.randomUUID();
+    const userGuardId = crypto.randomUUID();
+    try {
+      await c.env.DB.batch([
+        c.env.DB.prepare(
+          'UPDATE auth_users SET password_hash = ?1 WHERE email = ?2 COLLATE NOCASE AND password_hash = ?3'
+        ).bind(upgradedHash, parsed.data.email.toLowerCase(), row.password_hash),
+        c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(authGuardId),
+        c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(authGuardId),
+        c.env.DB.prepare(
+          'UPDATE app_records SET payload = ?1, updated_at = CURRENT_TIMESTAMP WHERE collection = ?2 AND id = ?3 AND merchant_id = ?4'
+        ).bind(JSON.stringify(user), 'users', user.id, user.merchantId),
+        c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(userGuardId),
+        c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(userGuardId),
+      ]);
+    } catch {
+      return c.json({ error: 'Your account credentials changed during sign-in. Please try again.' }, 409);
+    }
+  }
+
   const token = await issueSession(c, user);
   return c.json({ token, user: getUserSessionPayload(user, merchant) });
 });
