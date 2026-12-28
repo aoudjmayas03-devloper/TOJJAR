@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { D1Repository } from './repository';
+import { ConcurrentWriteError, D1Repository } from './repository';
 
 class FakeStatement {
   sql: string;
@@ -20,6 +20,9 @@ class FakeStatement {
   async first<T>() { this.owner.last = this; return null as T | null; }
   async run() {
     this.owner.last = this;
+    if (this.sql.startsWith('INSERT INTO transaction_guard') && this.owner.failGuard) {
+      throw new Error('CHECK constraint failed: transaction_guard.ok');
+    }
     if (this.sql.startsWith('INSERT INTO app_records')) {
       const [collection, id, merchantId, payload] = this.values;
       const row = { collection: String(collection), id: String(id), merchant_id: merchantId === null ? null : String(merchantId), payload: JSON.parse(String(payload)) };
@@ -34,12 +37,15 @@ class FakeD1 {
   last: FakeStatement | null = null;
   deleteChanges = 1;
   batchCalls = 0;
+  failGuard = false;
   batchedSql: string[] = [];
   prepare(sql: string) { return new FakeStatement(this, sql); }
   async batch(statements: FakeStatement[]) {
     this.batchCalls += 1;
     this.batchedSql = statements.map((statement) => statement.sql);
-    return Promise.all(statements.map((statement) => statement.run()));
+    const results = [];
+    for (const statement of statements) results.push(await statement.run());
+    return results;
   }
 }
 
@@ -102,4 +108,19 @@ test('repository compare-and-swap writes are guarded inside the same D1 batch', 
   assert.match(db.batchedSql[1], /INSERT INTO transaction_guard.*changes\(\)/);
   assert.match(db.batchedSql[2], /DELETE FROM transaction_guard/);
   assert.match(db.batchedSql[3], /^INSERT INTO app_records/);
+});
+
+
+test('repository reports a concurrency conflict when the transaction guard rejects a stale write', async () => {
+  const db = new FakeD1();
+  db.failGuard = true;
+  const repository = new D1Repository(db as unknown as D1Database);
+  await assert.rejects(
+    repository.putMany([{
+      collection: 'products',
+      value: { id: 'product-1', merchantId: 'merchant-a', stock: 2 },
+      expectedValue: { id: 'product-1', merchantId: 'merchant-a', stock: 4 },
+    }]),
+    ConcurrentWriteError,
+  );
 });
