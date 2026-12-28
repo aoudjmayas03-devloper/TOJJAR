@@ -14,6 +14,7 @@ This directory is the isolated Cloudflare Workers runtime on the `cloudflare-nat
 - PBKDF2-SHA-256 password hashes for new Worker registrations; opaque session tokens are SHA-256 hashed before D1 storage.
 - D1-backed fixed-window rate limiting for public calculator, contact, registration, and login endpoints. Client IPs are SHA-256 hashed before storage.
 - D1 document repository with merchant-scoped reads and deletes.
+- Dashboard summary, merchant product CRUD, expense CRUD, customer/activity reads, and tenant-scoped order list/detail.
 - Merchant product CRUD, expense CRUD, customer listing, activity log listing, and dashboard summary.
 - Tenant-scoped order list and order detail routes.
 - Dashboard summary with period KPIs, profit estimates, channel and wilaya breakdowns, daily series, and top products.
@@ -32,16 +33,17 @@ Unmigrated API routes deliberately return HTTP 501. The old Express API is not s
 
 ## Cloudflare setup
 
-1. Create a D1 database named `tojjar-db`.
-2. Replace the placeholder `database_id` in `wrangler.toml` with its real ID.
-3. Apply migrations: `npx wrangler d1 migrations apply tojjar-db --remote`.
-4. Set `APP_ORIGIN` to the exact public TOJJAR origin.
-5. Add `GEMINI_API_KEY` as a Worker secret when the Workers AI route is migrated. Never commit secrets.
+1. Follow [CLOUDFLARE_DEPLOYMENT.md](../CLOUDFLARE_DEPLOYMENT.md) to authenticate Wrangler and create the D1 database.
+2. The initial schema and runtime tables are in `migrations/0001_initial.sql` and `migrations/0002_cloudflare_runtime.sql`.
+3. Replace the placeholder `database_id` in `wrangler.toml` with the real D1 UUID and set `APP_ORIGIN` to the exact public HTTPS origin.
+4. Run `npm run preflight:cloudflare`, then apply migrations with `npx wrangler d1 migrations apply tojjar-db --remote`.
+5. Never commit secrets. Gemini credentials are not needed until the AI Worker route is migrated.
 
 ## Commands
 
 - Local Worker: `npm run dev:cloudflare`
 - Build frontend assets: `npm run build:cloudflare`
-- Deploy Worker + assets: `npm run deploy:cloudflare`
+- Validate deployment configuration: `npm run preflight:cloudflare`
+- Deploy Worker + assets (blocked while placeholders remain): `npm run deploy:cloudflare`
 
 Do not direct production users to this branch until every required API route, authentication, data import, and end-to-end flow has passed tests.
