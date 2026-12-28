@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS app_records (
 CREATE INDEX IF NOT EXISTS idx_app_records_collection_merchant ON app_records(collection, merchant_id);
 CREATE INDEX IF NOT EXISTS idx_app_records_merchant_created ON app_records(merchant_id, created_at);
 
+CREATE TABLE IF NOT EXISTS auth_users (
+  email TEXT PRIMARY KEY COLLATE NOCASE,
+  user_id TEXT NOT NULL UNIQUE,
+  merchant_id TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+);
+CREATE INDEX IF NOT EXISTS idx_auth_users_merchant ON auth_users(merchant_id);
+
 CREATE TABLE IF NOT EXISTS auth_sessions (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL,
