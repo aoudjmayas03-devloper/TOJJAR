@@ -71,23 +71,41 @@ async function verifyWorkerOwnership() {
   return bindings.some((binding) => binding.name === 'STAGING_RUN_ID' && binding.text === ownerMarker);
 }
 async function cleanup() {
-  // Only remove the Worker if it carries this run's exact marker.
-  if (workerDeploymentAttempted && await verifyWorkerOwnership()) {
-    const { response, data } = await cfApi(`/accounts/${accountId}/workers/scripts/${workerName}`, { method: 'DELETE' });
-    if (!response.ok || data.success !== true) process.stderr.write(`WARNING: staging Worker cleanup failed (HTTP ${response.status}).\n`);
-  }
-  // The D1 name was proven absent before this run attempted to create it; also verify its ID/name pair.
-  if (databaseCreationAttempted) {
-    const id = databaseId ?? await resolveDatabaseId().catch(() => null);
-    if (id) {
-      const { response, data } = await cfApi(`/accounts/${accountId}/d1/database/${id}`);
-      if (response.ok && data.success === true && data.result?.name === databaseName) {
-        const removed = await cfApi(`/accounts/${accountId}/d1/database/${id}`, { method: 'DELETE' });
-        if (!removed.response.ok || removed.data.success !== true) process.stderr.write(`WARNING: staging D1 cleanup failed (HTTP ${removed.response.status}).\n`);
+  try {
+    if (workerDeploymentAttempted) {
+      try {
+        const owned = await verifyWorkerOwnership();
+        if (owned) {
+          const removed = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName, { method: 'DELETE' });
+          if (!removed.response.ok || removed.data.success !== true) {
+            process.stderr.write('WARNING: owned staging Worker cleanup failed (HTTP ' + removed.response.status + ').\\n');
+          }
+        } else {
+          process.stderr.write('WARNING: staging Worker ownership marker was not confirmed; Worker was left untouched.\\n');
+        }
+      } catch (error) {
+        process.stderr.write('WARNING: staging Worker cleanup could not be verified; resource was left untouched: ' + (error instanceof Error ? error.message : String(error)) + '\\n');
       }
     }
+    if (databaseCreationAttempted) {
+      try {
+        const id = databaseId ?? await resolveDatabaseId();
+        const check = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
+        if (check.response.ok && check.data.success === true && check.data.result?.name === databaseName) {
+          const removed = await cfApi('/accounts/' + accountId + '/d1/database/' + id, { method: 'DELETE' });
+          if (!removed.response.ok || removed.data.success !== true) {
+            process.stderr.write('WARNING: owned staging D1 cleanup failed (HTTP ' + removed.response.status + ').\\n');
+          }
+        } else {
+          process.stderr.write('WARNING: staging D1 identity could not be confirmed; database was left untouched.\\n');
+        }
+      } catch (error) {
+        process.stderr.write('WARNING: staging D1 cleanup could not be verified; database was left untouched: ' + (error instanceof Error ? error.message : String(error)) + '\\n');
+      }
+    }
+  } finally {
+    await rm(configPath, { force: true });
   }
-  await rm(configPath, { force: true });
 }
 async function waitForHealth(url) {
   const deadline = Date.now() + 90_000;
