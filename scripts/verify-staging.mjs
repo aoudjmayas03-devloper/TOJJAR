@@ -123,6 +123,50 @@ async function waitForHealth(url) {
   }
   throw new Error(`Staging Worker did not become healthy: ${last}`);
 }
+
+async function waitForAuthRoutes(url) {
+  const deadline = Date.now() + 90_000;
+  let consecutive = 0;
+  let last = 'Auth routes are not ready';
+  while (Date.now() < deadline) {
+    try {
+      const me = await fetch(`${url}/api/auth/me`, { method: 'GET', redirect: 'manual' });
+      const login = await fetch(`${url}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'missing@example.invalid', password: 'not-a-real-password' }),
+        redirect: 'manual',
+      });
+      if (me.status === 401 && login.status === 401) {
+        consecutive += 1;
+        if (consecutive >= 5) return;
+        last = 'Auth routes are responding; waiting for stable edge propagation';
+      } else if ((me.status === 404 && me.headers.get('content-type')?.includes('text/html')) ||
+                 (login.status === 404 && login.headers.get('content-type')?.includes('text/html'))) {
+        consecutive = 0;
+        last = `Edge route not ready yet (GET /me: ${me.status}, POST /login: ${login.status})`;
+      } else {
+        throw new Error(`Unexpected auth route readiness response (GET /me: ${me.status}, POST /login: ${login.status}).`);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Unexpected auth route')) throw error;
+      last = error instanceof Error ? error.message : String(error);
+      consecutive = 0;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  throw new Error(`Cloudflare auth routes did not become stable: ${last}`);
+}
+
+async function fetchWithEdgeRetry(url, options, label) {
+  let last;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    last = await fetch(url, { ...options, redirect: 'manual' });
+    if (!(last.status === 404 && last.headers.get('content-type')?.includes('text/html'))) return last;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  return last;
+}
 async function expectStatus(response, expected, label) {
   if (response.status !== expected) {
     const body = await response.text();
@@ -153,6 +197,12 @@ try {
 main = "worker/index.ts"
 workers_dev = true
 compatibility_date = "2026-12-28"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+not_found_handling = "single-page-application"
 
 [[d1_databases]]
 binding = "DB"
@@ -189,28 +239,36 @@ STAGING_RUN_ID = "${ownerMarker}"
 
   process.stdout.write(`STAGING URL: ${deployedUrl}; Worker: ${workerName}; D1: ${databaseName}\n`);
   await waitForHealth(deployedUrl);
-  await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, { method: 'GET', redirect: 'manual' }), 401, 'Staging /api/auth/me without token');
-  await expectStatus(await fetch(`${deployedUrl}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'missing@example.invalid', password: 'not-a-real-password' }), redirect: 'manual' }), 401, 'Staging POST /api/auth/login with unknown account');
-  const testId = randomUUID();
-  const email = `qa+${testId}@example.invalid`;
-  const password = `Tj-${randomUUID()}-Qa7!`;
-  const body = {
-    fullName: 'TOJJAR Cloudflare Staging QA',
-    businessName: `Staging Store ${testId.slice(0, 8)}`,
-    email, password, preferredLanguage: 'en',
-  };
-
-  const register = await expectStatus(await fetch(`${deployedUrl}/api/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }), 201, 'Staging register');
+  await waitForAuthRoutes(deployedUrl);
+  let testId;
+  let email;
+  let password;
+  let body;
+  let registerResponse;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    testId = randomUUID();
+    email = `qa+${testId}@example.invalid`;
+    password = `Tj-${randomUUID()}-Qa7!`;
+    body = {
+      fullName: 'TOJJAR Cloudflare Staging QA',
+      businessName: `Staging Store ${testId.slice(0, 8)}`,
+      email, password, preferredLanguage: 'en',
+    };
+    registerResponse = await fetch(`${deployedUrl}/api/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual',
+    });
+    if (!(registerResponse.status === 404 && registerResponse.headers.get('content-type')?.includes('text/html'))) break;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+  }
+  const register = await expectStatus(registerResponse, 201, 'Staging register');
   const registered = await register.json();
   if (!registered.token || registered.user?.email !== email) throw new Error('Staging register returned an unexpected user payload.');
 
-  await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, {
+  await expectStatus(await fetchWithEdgeRetry(`${deployedUrl}/api/auth/me`, {
     method: 'GET', redirect: 'manual', headers: { Authorization: `Bearer ${registered.token}` },
   }), 200, 'Staging /api/auth/me after register');
 
-  const login = await expectStatus(await fetch(`${deployedUrl}/api/auth/login`, {
+  const login = await expectStatus(await fetchWithEdgeRetry(`${deployedUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
   }), 200, 'Staging login');
   const loggedIn = await login.json();
@@ -225,7 +283,7 @@ STAGING_RUN_ID = "${ownerMarker}"
   await expectStatus(await fetch(`${deployedUrl}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }), 409, 'Staging rejects duplicate email');
-  await expectStatus(await fetch(`${deployedUrl}/api/auth/logout`, {
+  await expectStatus(await fetchWithEdgeRetry(`${deployedUrl}/api/auth/logout`, {
     method: 'POST', headers: { Authorization: `Bearer ${loggedIn.token}` },
   }), 200, 'Staging logout');
   await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, {
