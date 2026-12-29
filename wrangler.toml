@@ -5,7 +5,7 @@ compatibility_date = "2026-12-28"
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = true
 not_found_handling = "single-page-application"
 
 [[d1_databases]]
@@ -16,3 +16,12 @@ migrations_dir = "migrations"
 
 [vars]
 APP_ORIGIN = "https://tojjar.com"
+
+
+[[durable_objects.bindings]]
+name = "PASSWORD_HASHER"
+class_name = "PasswordHasher"
+
+[exports.PasswordHasher]
+type = "durable-object"
+storage = "sqlite"

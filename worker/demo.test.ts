@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scryptSync } from 'node:crypto';
 import app from './index';
+import { PasswordHasher } from './password-hasher';
 import { hashPassword, verifyPassword } from './auth-crypto';
 
 type RecordRow = { collection: string; id: string; merchant_id: string | null; payload: string };
@@ -72,6 +73,15 @@ class FakeStatement {
     return { meta: { changes: this.db.lastChanges } };
   }
 }
+const testPasswordHasher = new PasswordHasher();
+const PASSWORD_HASHER = {
+  idFromName: (name: string) => ({ name }),
+  get: (_id: unknown) => ({
+    fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+      testPasswordHasher.fetch(input instanceof Request ? input : new Request(input, init)),
+  }),
+} as unknown as DurableObjectNamespace;
+
 class FakeD1 {
   records: RecordRow[] = [];
   sessions: SessionRow[] = [];
@@ -264,9 +274,10 @@ test('successful legacy login upgrades auth index and user document together', a
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email: user.email, password: 'legacy account password' }),
-  }, { DB: DB as unknown as D1Database, APP_ORIGIN: 'https://tojjar.com' });
+  }, { DB: DB as unknown as D1Database, PASSWORD_HASHER, APP_ORIGIN: 'https://tojjar.com' });
   assert.equal(response.status, 200);
-  assert.match(DB.authUsers[0].password_hash, /^pbkdf2-sha256\$/);
+  const currentPrefix = ['scrypt', '16384', '8', '5', ''].join(String.fromCharCode(36));
+  assert.ok(DB.authUsers[0].password_hash.startsWith(currentPrefix));
   const storedUser = JSON.parse(DB.records.find((row) => row.collection === 'users')!.payload) as { passwordHash: string };
   assert.equal(storedUser.passwordHash, DB.authUsers[0].password_hash);
   assert.equal(DB.sessions.length, 1);
