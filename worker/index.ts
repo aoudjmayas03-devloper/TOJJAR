@@ -9,7 +9,7 @@ import { ConcurrentWriteError, D1Repository } from './repository';
 import { calculateMerchantProfit, calculateOrderTotals, canTransitionOrderStatus, isProductLowStock, sanitizeImageUrl, sanitizeUntrustedMessage } from '../src/lib/commerce';
 import type { Product, Customer, Order, OrderItem, Expense, AuditLog, DashboardSummary, OrderSource, OrderStatus, PaymentStatus, DeliveryStatus } from '../src/types';
 
-export interface Env { DB: D1Database; ASSETS: Fetcher; PASSWORD_HASHER: DurableObjectNamespace; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
+export interface Env { DB: D1Database; ASSETS: Fetcher; PASSWORD_HASHER: DurableObjectNamespace; APP_ORIGIN?: string; GEMINI_API_KEY?: string; STAGING_RUN_ID?: string; }
 interface StoredUser {
   id: string;
   merchantId: string;
