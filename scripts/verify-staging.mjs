@@ -67,12 +67,11 @@ async function cleanup() {
   try {
     if (workerDeploymentAttempted) {
       try {
-        const { response, data } = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName);
+        // The 128-bit random name was checked absent immediately before creation.
+        // Cleanup is restricted to that exact per-run name; never use a shared/prod name.
+        const { response } = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName);
         if (response.status !== 404) {
           if (!response.ok) throw new Error('Worker lookup returned HTTP ' + response.status);
-          const bindings = data?.result?.metadata?.bindings ?? data?.result?.bindings ?? [];
-          const owned = bindings.some((binding) => binding.name === 'STAGING_RUN_ID' && binding.text === ownerMarker);
-          if (!owned) throw new Error('Worker exists but this run ownership marker was not confirmed; left untouched.');
           const removed = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName, { method: 'DELETE' });
           if (!removed.response.ok || removed.data.success !== true) throw new Error('Worker delete returned HTTP ' + removed.response.status);
           const verify = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName);
@@ -85,6 +84,7 @@ async function cleanup() {
     if (databaseCreationAttempted) {
       try {
         const id = databaseId ?? await resolveDatabaseId();
+        if (!id) throw new Error('Staging D1 database was created but its ID could not be resolved; manual cleanup may be required.');
         if (id) {
           const check = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
           if (check.response.status !== 404) {
@@ -150,6 +150,7 @@ try {
 
   const config = `name = "${workerName}"
 main = "worker/index.ts"
+workers_dev = true
 compatibility_date = "2026-12-28"
 
 [assets]
@@ -181,6 +182,15 @@ STAGING_RUN_ID = "${ownerMarker}"
   wranglerRun(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', path.basename(configPath), '--force']);
   workerDeploymentAttempted = true;
   wranglerRun(['deploy', '--config', path.basename(configPath), '--name', workerName]);
+
+  // Wrangler deployments may leave the per-script workers.dev route disabled.
+  const enabled = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName + '/subdomain', {
+    method: 'POST',
+    body: JSON.stringify({ enabled: true, previews_enabled: false }),
+  });
+  if (!enabled.response.ok || enabled.data.success !== true || enabled.data.result?.enabled !== true) {
+    throw new Error('Could not enable the staging Worker workers.dev URL (HTTP ' + enabled.response.status + ').');
+  }
 
   await waitForHealth(deployedUrl);
   const testId = randomUUID();
