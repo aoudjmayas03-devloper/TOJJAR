@@ -121,9 +121,10 @@ try {
     'd1', 'execute', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml',
     '--command', 'UPDATE auth_users SET password_hash = ' + sqlQuote(legacyHash) + ' WHERE email = ' + sqlQuote(email),
   ]);
+  const jsonPasswordPath = String.fromCharCode(36) + '.passwordHash';
   runWrangler([
     'd1', 'execute', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml',
-    '--command', "UPDATE app_records SET payload = json_set(payload, '$.passwordHash', " + sqlQuote(legacyHash) + ") WHERE collection = 'users' AND id = (SELECT user_id FROM auth_users WHERE email = " + sqlQuote(email) + ')',
+    '--command', 'UPDATE app_records SET payload = json_set(payload, ' + sqlQuote(jsonPasswordPath) + ', ' + sqlQuote(legacyHash) + ') WHERE collection = ' + sqlQuote('users') + ' AND id = (SELECT user_id FROM auth_users WHERE email = ' + sqlQuote(email) + ')',
   ]);
 
   const concurrentLogins = await Promise.all([1, 2].map(() => fetch(baseUrl + '/api/auth/login', {
