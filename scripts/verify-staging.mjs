@@ -154,12 +154,6 @@ main = "worker/index.ts"
 workers_dev = true
 compatibility_date = "2026-12-28"
 
-[assets]
-directory = "./dist"
-binding = "ASSETS"
-run_worker_first = true
-not_found_handling = "single-page-application"
-
 [[d1_databases]]
 binding = "DB"
 database_name = "${databaseName}"
