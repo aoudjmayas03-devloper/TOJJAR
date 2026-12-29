@@ -393,7 +393,7 @@ app.post('/api/auth/register', async (c) => {
     ]);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
-    if (/unique|constraint/i.test(message)) return c.json({ error: 'An account with this email already exists.' }, 409);
+    if (/UNIQUE constraint failed: auth_users\.email/i.test(message)) return c.json({ error: 'An account with this email already exists.' }, 409);
     throw error;
   }
   return c.json({ token, user: getUserSessionPayload(user, merchant) }, 201);
