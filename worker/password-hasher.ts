@@ -126,8 +126,9 @@ export class PasswordHasher {
       return Response.json({ error: 'Invalid request.' }, { status: 400 });
     } catch (error) {
       // Do not log passwords, hashes, request bodies, or derived key material.
-      console.error('PasswordHasher request failed:', error instanceof Error ? error.name : 'UnknownError');
-      return Response.json({ error: 'Password operation failed.' }, { status: 500 });
+      const code = error instanceof Error ? error.name : 'UnknownError';
+      console.error('PasswordHasher request failed:', code);
+      return Response.json({ error: 'Password operation failed.', code }, { status: 500 });
     }
   }
 }
