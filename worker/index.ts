@@ -1271,9 +1271,14 @@ app.post('/api/auth/forgot-password', (c) => c.json(recoveryUnavailable, 503));
 app.post('/api/auth/reset-password', (c) => c.json(recoveryUnavailable, 503));
 
 app.all('/api/*', (c) => c.json({ error: 'This API endpoint is not migrated to the Cloudflare runtime yet.' }, 501));
-app.notFound((c) => c.env.ASSETS.fetch(c.req.raw));
+app.notFound(async (c) => {
+  const response = await c.env.ASSETS.fetch(c.req.raw);
+  // Static asset responses can carry immutable headers. Clone the response so
+  // secureHeaders() can safely apply the security headers after this handler.
+  return new Response(response.body, response);
+});
 app.onError((error, c) => {
-  console.error('TOJJAR Worker request failed:', error.message);
+  console.error('TOJJAR Worker request failed:', error instanceof Error ? error.stack ?? error.message : String(error));
   return c.json({ error: 'Internal server error.' }, 500);
 });
 export default app;
