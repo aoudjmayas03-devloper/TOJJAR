@@ -10,7 +10,7 @@ if (!token || !accountId) {
   throw new Error('Cloudflare staging requires GitHub secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. No Cloudflare resource was created.');
 }
 const wrangler = path.join(root, 'node_modules', 'wrangler', 'bin', 'wrangler.js');
-const runId = randomBytes(6).toString('hex');
+const runId = randomBytes(16).toString('hex');
 const workerName = `tojjar-stg-${runId}`;
 const databaseName = `tojjar-stg-${runId}`;
 const ownerMarker = randomUUID();
@@ -62,13 +62,6 @@ async function resolveDatabaseId() {
   const found = (data.result || []).find((item) => item.name === databaseName);
   if (!found?.uuid) throw new Error('New staging D1 database was not found after creation.');
   return found.uuid;
-}
-async function verifyWorkerOwnership() {
-  const { response, data } = await cfApi(`/accounts/${accountId}/workers/scripts/${workerName}`);
-  if (response.status === 404) return false;
-  if (!response.ok) throw new Error(`Could not verify staging Worker ownership (HTTP ${response.status}).`);
-  const bindings = data?.result?.metadata?.bindings ?? data?.result?.bindings ?? [];
-  return bindings.some((binding) => binding.name === 'STAGING_RUN_ID' && binding.text === ownerMarker);
 }
 async function cleanup() {
   const failures = [];
