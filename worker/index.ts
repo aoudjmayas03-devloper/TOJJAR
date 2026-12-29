@@ -3,12 +3,13 @@ import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import type { MiddlewareHandler } from 'hono';
-import { createSessionToken, hashPassword, hashSessionToken, isLegacyScryptHash, verifyPassword } from './auth-crypto';
+import { createSessionToken, hashSessionToken } from './auth-crypto';
+import { bodyLimit } from 'hono/body-limit';
 import { ConcurrentWriteError, D1Repository } from './repository';
 import { calculateMerchantProfit, calculateOrderTotals, canTransitionOrderStatus, isProductLowStock, sanitizeImageUrl, sanitizeUntrustedMessage } from '../src/lib/commerce';
 import type { Product, Customer, Order, OrderItem, Expense, AuditLog, DashboardSummary, OrderSource, OrderStatus, PaymentStatus, DeliveryStatus } from '../src/types';
 
-export interface Env { DB: D1Database; ASSETS: Fetcher; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
+export interface Env { DB: D1Database; ASSETS: Fetcher; PASSWORD_HASHER: DurableObjectNamespace; APP_ORIGIN?: string; GEMINI_API_KEY?: string; }
 interface StoredUser {
   id: string;
   merchantId: string;
@@ -36,6 +37,31 @@ interface MerchantProfile {
 interface AuthContext { user: StoredUser; merchant: MerchantProfile; tokenHash: string; }
 type Variables = { repository: D1Repository; auth: AuthContext };
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+async function callPasswordHasher(env: Env, payload: { action: 'hash'; password: string } | { action: 'verify'; password: string; storedHash: string }): Promise<{ hash: string } | { valid: boolean }> {
+  const shard = crypto.getRandomValues(new Uint8Array(1))[0] % 4;
+  const id = env.PASSWORD_HASHER.idFromName(`password-hasher-${shard}`);
+  const response = await env.PASSWORD_HASHER.get(id).fetch('https://password-hasher.internal/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error('Password service unavailable.');
+  const result = await response.json() as { ok?: boolean; hash?: string; valid?: boolean };
+  if (!result.ok) throw new Error('Password service rejected the request.');
+  if (payload.action === 'hash' && typeof result.hash === 'string') return { hash: result.hash };
+  if (payload.action === 'verify' && typeof result.valid === 'boolean') return { valid: result.valid };
+  throw new Error('Password service returned an invalid response.');
+}
+async function hashPasswordSecure(env: Env, password: string): Promise<string> {
+  const result = await callPasswordHasher(env, { action: 'hash', password });
+  if (!('hash' in result)) throw new Error('Password hash was not returned.');
+  return result.hash;
+}
+async function verifyPasswordSecure(env: Env, password: string, storedHash: string): Promise<boolean> {
+  const result = await callPasswordHasher(env, { action: 'verify', password, storedHash });
+  return 'valid' in result && result.valid;
+}
+
 
 const plans = [
   { id: 'free', name: 'Free', monthlyPriceDzd: 0, maxProducts: 20, maxOrdersPerMonth: 40, maxAiDraftsPerMonth: 15, maxTeamMembers: 1, active: true },
@@ -49,6 +75,7 @@ app.use('/api/*', async (c, next) => {
   return cors({ origin: (origin) => allowedOrigins.includes(origin) ? origin : '', allowMethods: ['GET','POST','PATCH','PUT','DELETE','OPTIONS'], allowHeaders: ['Content-Type','Authorization'], maxAge: 86400 })(c, next);
 });
 app.use('*', secureHeaders());
+app.use('/api/auth/*', bodyLimit({ maxSize: 8 * 1024, onError: (c) => c.json({ error: 'Authentication request is too large.' }, 413) }));
 app.use('/api/*', async (c, next) => { c.set('repository', new D1Repository(c.env.DB)); await next(); });
 
 async function checkRateLimit(c: { req: { header(name: string): string | undefined }; get(key: 'repository'): D1Repository }, bucket: string, limit: number, windowMs: number): Promise<boolean> {
@@ -341,7 +368,7 @@ app.post('/api/auth/register', async (c) => {
     merchantId,
     fullName: parsed.data.fullName,
     email,
-    passwordHash: await hashPassword(parsed.data.password),
+    passwordHash: await hashPasswordSecure(c.env, parsed.data.password),
     role: 'owner',
     emailVerified: false,
     status: 'active',
@@ -380,10 +407,11 @@ app.post('/api/auth/login', async (c) => {
   try { body = await c.req.json(); } catch { return c.json({ error: 'Malformed JSON request body.' }, 400); }
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) return c.json({ error: 'Enter a valid email and password.' }, 400);
+  const email = parsed.data.email.toLowerCase();
   const row = await c.env.DB.prepare(
     'SELECT user_id, merchant_id, password_hash, status FROM auth_users WHERE email = ?1 COLLATE NOCASE'
-  ).bind(parsed.data.email.toLowerCase()).first<{ user_id: string; merchant_id: string; password_hash: string; status: string }>();
-  if (!row || row.status !== 'active' || !(await verifyPassword(parsed.data.password, row.password_hash))) {
+  ).bind(email).first<{ user_id: string; merchant_id: string; password_hash: string; status: string }>();
+  if (!row || row.status !== 'active' || !(await verifyPasswordSecure(c.env, parsed.data.password, row.password_hash))) {
     return c.json({ error: 'Invalid email or password.' }, 401);
   }
   const user = await c.get('repository').get<StoredUser>('users', row.user_id);
@@ -392,28 +420,37 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ error: 'Account unavailable.' }, 401);
   }
 
-  // Upgrade legacy Express scrypt hashes after a successful login, keeping the
-  // auth lookup row and the user document in sync in one guarded D1 batch.
-  if (isLegacyScryptHash(row.password_hash)) {
-    const upgradedHash = await hashPassword(parsed.data.password);
-    user.passwordHash = upgradedHash;
+  // Upgrade older PBKDF2 and Express scrypt hashes to the current DO-backed format.
+  if (!row.password_hash.startsWith('scrypt$16384$8$5$')) {
+    const upgradedHash = await hashPasswordSecure(c.env, parsed.data.password);
+    const previousUserPayload = JSON.stringify(user);
+    const upgradedUser = { ...user, passwordHash: upgradedHash };
     const authGuardId = crypto.randomUUID();
     const userGuardId = crypto.randomUUID();
     try {
       await c.env.DB.batch([
         c.env.DB.prepare(
           'UPDATE auth_users SET password_hash = ?1 WHERE email = ?2 COLLATE NOCASE AND password_hash = ?3'
-        ).bind(upgradedHash, parsed.data.email.toLowerCase(), row.password_hash),
+        ).bind(upgradedHash, email, row.password_hash),
         c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(authGuardId),
         c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(authGuardId),
         c.env.DB.prepare(
-          'UPDATE app_records SET payload = ?1, updated_at = CURRENT_TIMESTAMP WHERE collection = ?2 AND id = ?3 AND merchant_id = ?4'
-        ).bind(JSON.stringify(user), 'users', user.id, user.merchantId),
+          'UPDATE app_records SET payload = ?1, updated_at = CURRENT_TIMESTAMP WHERE collection = ?2 AND id = ?3 AND merchant_id = ?4 AND payload = ?5'
+        ).bind(JSON.stringify(upgradedUser), 'users', user.id, user.merchantId, previousUserPayload),
         c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(userGuardId),
         c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(userGuardId),
       ]);
+      user.passwordHash = upgradedHash;
     } catch {
-      return c.json({ error: 'Your account credentials changed during sign-in. Please try again.' }, 409);
+      // Another simultaneous first login may already have upgraded the same account.
+      const current = await c.env.DB.prepare(
+        'SELECT password_hash, status FROM auth_users WHERE email = ?1 COLLATE NOCASE'
+      ).bind(email).first<{ password_hash: string; status: string }>();
+      if (!current || current.status !== 'active' ||
+          !(await verifyPasswordSecure(c.env, parsed.data.password, current.password_hash))) {
+        return c.json({ error: 'Your account credentials changed during sign-in. Please try again.' }, 409);
+      }
+      user.passwordHash = current.password_hash;
     }
   }
 
