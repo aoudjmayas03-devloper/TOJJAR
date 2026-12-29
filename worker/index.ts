@@ -430,8 +430,47 @@ app.post('/api/auth/login', async (c) => {
     return c.json({ error: 'Account unavailable.' }, 401);
   }
 
-  // Upgrade older PBKDF2 and Express scrypt hashes to the current DO-backed format.
-  if (!row.password_hash.startsWith('scrypt$16384$8$5
+  // Upgrade legacy password formats after successful verification; never block login on rehash failure.
+  const currentHashPrefix = ['scrypt', '16384', '8', '5', ''].join('$');
+  if (!row.password_hash.startsWith(currentHashPrefix)) {
+    let upgradedHash: string | null = null;
+    try { upgradedHash = await hashPasswordSecure(c.env, parsed.data.password); } catch { /* retry on a later sign-in */ }
+    if (upgradedHash) {
+      const previousUserPayload = JSON.stringify(user);
+      const upgradedUser = { ...user, passwordHash: upgradedHash };
+      const authGuardId = crypto.randomUUID();
+      const userGuardId = crypto.randomUUID();
+      try {
+        await c.env.DB.batch([
+          c.env.DB.prepare(
+            'UPDATE auth_users SET password_hash = ?1 WHERE email = ?2 COLLATE NOCASE AND password_hash = ?3'
+          ).bind(upgradedHash, email, row.password_hash),
+          c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(authGuardId),
+          c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(authGuardId),
+          c.env.DB.prepare(
+            'UPDATE app_records SET payload = ?1, updated_at = CURRENT_TIMESTAMP WHERE collection = ?2 AND id = ?3 AND merchant_id = ?4 AND payload = ?5'
+          ).bind(JSON.stringify(upgradedUser), 'users', user.id, user.merchantId, previousUserPayload),
+          c.env.DB.prepare('INSERT INTO transaction_guard (id, ok) VALUES (?1, changes())').bind(userGuardId),
+          c.env.DB.prepare('DELETE FROM transaction_guard WHERE id = ?1').bind(userGuardId),
+        ]);
+        user.passwordHash = upgradedHash;
+      } catch {
+        // Another first login may have upgraded the account concurrently; verify the latest hash if possible.
+        const current = await c.env.DB.prepare(
+          'SELECT password_hash, status FROM auth_users WHERE email = ?1 COLLATE NOCASE'
+        ).bind(email).first<{ password_hash: string; status: string }>();
+        if (!current || current.status !== 'active') {
+          return c.json({ error: 'Your account credentials changed during sign-in. Please try again.' }, 409);
+        }
+        try {
+          if (!(await verifyPasswordSecure(c.env, parsed.data.password, current.password_hash))) {
+            return c.json({ error: 'Your account credentials changed during sign-in. Please try again.' }, 409);
+          }
+          user.passwordHash = current.password_hash;
+        } catch { /* the original password check already succeeded; retry rehash on next sign-in */ }
+      }
+    }
+  }
 
   const token = await issueSession(c, user);
   return c.json({ token, user: getUserSessionPayload(user, merchant) });
