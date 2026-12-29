@@ -49,7 +49,7 @@ async function expectStatus(response, expected, label) {
   return response;
 }
 try {
-  runWrangler(['d1', 'migrations', 'apply', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml', '--yes']);
+  runWrangler(['d1', 'migrations', 'apply', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml', '--force']);
   child = spawn(process.execPath, [wrangler, 'dev', '--local', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', persist, '--config', 'wrangler.toml'], {
     cwd: root, env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
   });
