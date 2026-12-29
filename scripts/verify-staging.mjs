@@ -190,6 +190,7 @@ STAGING_RUN_ID = "${ownerMarker}"
   process.stdout.write(`STAGING URL: ${deployedUrl}; Worker: ${workerName}; D1: ${databaseName}\n`);
   await waitForHealth(deployedUrl);
   await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, { method: 'GET', redirect: 'manual' }), 401, 'Staging /api/auth/me without token');
+  await expectStatus(await fetch(`${deployedUrl}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'missing@example.invalid', password: 'not-a-real-password' }), redirect: 'manual' }), 401, 'Staging POST /api/auth/login with unknown account');
   const testId = randomUUID();
   const email = `qa+${testId}@example.invalid`;
   const password = `Tj-${randomUUID()}-Qa7!`;
