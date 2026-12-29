@@ -45,9 +45,9 @@ async function callPasswordHasher(env: Env, payload: { action: 'hash'; password:
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error('Password service unavailable.');
-  const result = await response.json() as { ok?: boolean; hash?: string; valid?: boolean };
-  if (!result.ok) throw new Error('Password service rejected the request.');
+  const result = await response.json().catch(() => ({})) as { ok?: boolean; hash?: string; valid?: boolean; code?: string };
+  if (!response.ok) throw new Error(`Password service unavailable (HTTP ${response.status}, code=${result.code ?? 'UNKNOWN'}).`);
+  if (!result.ok) throw new Error(`Password service rejected the request (code=${result.code ?? 'UNKNOWN'}).`);
   if (payload.action === 'hash' && typeof result.hash === 'string') return { hash: result.hash };
   if (payload.action === 'verify' && typeof result.valid === 'boolean') return { valid: result.valid };
   throw new Error('Password service returned an invalid response.');
@@ -376,8 +376,12 @@ app.post('/api/auth/register', async (c) => {
   };
   try {
     user.passwordHash = await hashPasswordSecure(c.env, parsed.data.password);
-  } catch {
-    return c.json({ error: 'Secure password service is temporarily unavailable. Please try again.' }, 503);
+  } catch (error) {
+    const diagnosticCode = error instanceof Error ? error.message.match(/code=([A-Z0-9_]+)/)?.[1] : undefined;
+    return c.json({
+      error: 'Secure password service is temporarily unavailable. Please try again.',
+      ...(c.env.STAGING_RUN_ID && diagnosticCode ? { diagnosticCode } : {}),
+    }, 503);
   }
   const token = createSessionToken();
   const tokenHash = await hashSessionToken(token);
