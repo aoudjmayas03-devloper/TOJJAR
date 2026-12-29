@@ -90,7 +90,16 @@ export class PasswordHasher {
       if (new TextEncoder().encode(raw).byteLength > MAX_BODY_BYTES) {
         return Response.json({ error: 'Request too large.' }, { status: 413 });
       }
-      const input = JSON.parse(raw) as Record<string, unknown>;
+      let input: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return Response.json({ error: 'Invalid request.' }, { status: 400 });
+        }
+        input = parsed as Record<string, unknown>;
+      } catch {
+        return Response.json({ error: 'Malformed JSON request.' }, { status: 400 });
+      }
       if (!input || typeof input !== 'object' || Array.isArray(input)) {
         return Response.json({ error: 'Invalid request.' }, { status: 400 });
       }
