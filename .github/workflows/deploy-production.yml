@@ -65,7 +65,7 @@ jobs:
       - name: Verify production health and auth routes
         run: |
           node --input-type=module <<'NODE'
-          const base = 'https://tojjar.com';
+          const base = 'https://tojjar.aoudjmayas03.workers.dev';
           const health = await fetch(base + '/api/health');
           const healthBody = await health.json().catch(() => ({}));
           if (!health.ok || healthBody.ok !== true || healthBody.database !== 'connected') {
