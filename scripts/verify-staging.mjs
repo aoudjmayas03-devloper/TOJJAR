@@ -177,7 +177,7 @@ STAGING_RUN_ID = "${ownerMarker}"
 `;
   await writeFile(configPath, config, { flag: 'wx' });
 
-  wranglerRun(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', path.basename(configPath), '--yes']);
+  wranglerRun(['d1', 'migrations', 'apply', databaseName, '--remote', '--config', path.basename(configPath), '--force']);
   workerDeploymentAttempted = true;
   wranglerRun(['deploy', '--config', path.basename(configPath), '--name', workerName]);
 
