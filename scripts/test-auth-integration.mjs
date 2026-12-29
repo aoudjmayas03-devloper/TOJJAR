@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { pbkdf2Sync, randomBytes, randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -56,9 +57,9 @@ try {
   child.stderr.on('data', (chunk) => { logs = (logs + chunk.toString()).slice(-12_000); });
   await waitForHealth();
 
-  const runId = crypto.randomUUID();
+  const runId = randomUUID();
   const email = `qa+${runId}@example.invalid`;
-  const password = `Tj-${crypto.randomUUID()}-Aa9!`;
+  const password = `Tj-${randomUUID()}-Aa9!`;
   const registerBody = {
     fullName: 'TOJJAR Staging QA',
     businessName: `Staging Store ${runId.slice(0, 8)}`,
@@ -94,6 +95,97 @@ try {
   await expectStatus(await fetch(`${baseUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'definitely-wrong-password' }),
   }), 401, 'Reject incorrect password');
+
+  // Exercise concurrent duplicate registration: exactly one account must be created.
+  const raceEmail = `qa-race+${randomUUID()}@example.invalid`;
+  const raceBody = { ...registerBody, email: raceEmail, businessName: 'Concurrent Registration QA' };
+  const raceResults = await Promise.all([1, 2].map(() => fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(raceBody),
+  })));
+  const raceStatuses = raceResults.map((response) => response.status).sort((left, right) => left - right);
+  if (raceStatuses[0] !== 201 || raceStatuses[1] !== 409) {
+    throw new Error(`Concurrent duplicate registration returned unexpected statuses: ${raceStatuses.join(', ')}`);
+  }
+
+  // Restore a legacy PBKDF2 hash in the isolated local D1 database, then race two first logins.
+  const legacySalt = randomBytes(16);
+  const legacyKey = pbkdf2Sync(password, legacySalt, 310_000, 32, 'sha256');
+  const legacyHash = 'pbkdf2-sha256$310000  await expectStatus(await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(registerBody),
+  }), 409, 'Reject duplicate email');
+
+  await expectStatus(await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST', headers: { Authorization: `Bearer ${loginData.token}` },
+  }), 200, 'Logout');
+  await expectStatus(await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${loginData.token}` },
+  }), 401, 'Reject revoked session');
+
+  process.stdout.write('PASS: local Worker + D1 + Durable Object auth flow, duplicate-registration race, and concurrent legacy PBKDF2 logins.\n');
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+  if (logs) process.stderr.write(`Last wrangler output:\n${logs}\n`);
+  process.exitCode = 1;
+} finally {
+  if (child && child.exitCode === null) {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timeout = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5_000);
+      child.once('exit', () => { clearTimeout(timeout); resolve(); });
+    });
+  }
+  await rm(persist, { recursive: true, force: true });
+}
+ + legacySalt.toString('hex') + '  await expectStatus(await fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(registerBody),
+  }), 409, 'Reject duplicate email');
+
+  await expectStatus(await fetch(`${baseUrl}/api/auth/logout`, {
+    method: 'POST', headers: { Authorization: `Bearer ${loginData.token}` },
+  }), 200, 'Logout');
+  await expectStatus(await fetch(`${baseUrl}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${loginData.token}` },
+  }), 401, 'Reject revoked session');
+
+  process.stdout.write('PASS: local Cloudflare Worker + D1 + Durable Object auth flow (register → me → login → me → logout).\n');
+} catch (error) {
+  process.stderr.write(`${error instanceof Error ? error.stack : String(error)}\n`);
+  if (logs) process.stderr.write(`Last wrangler output:\n${logs}\n`);
+  process.exitCode = 1;
+} finally {
+  if (child && child.exitCode === null) {
+    child.kill('SIGTERM');
+    await new Promise((resolve) => {
+      const timeout = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 5_000);
+      child.once('exit', () => { clearTimeout(timeout); resolve(); });
+    });
+  }
+  await rm(persist, { recursive: true, force: true });
+}
+ + legacyKey.toString('hex');
+  const sqlQuote = (value) => "'" + String(value).replaceAll("'", "''") + "'";
+  runWrangler([
+    'd1', 'execute', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml',
+    '--command', 'UPDATE auth_users SET password_hash = ' + sqlQuote(legacyHash) + ' WHERE email = ' + sqlQuote(email),
+  ]);
+  runWrangler([
+    'd1', 'execute', 'tojjar-db', '--local', '--persist-to', persist, '--config', 'wrangler.toml',
+    '--command', "UPDATE app_records SET payload = json_set(payload, '$.passwordHash', " + sqlQuote(legacyHash) + ") WHERE collection = 'users' AND id = (SELECT user_id FROM auth_users WHERE email = " + sqlQuote(email) + ')',
+  ]);
+  const concurrentLogins = await Promise.all([1, 2].map(() => fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }),
+  })));
+  if (concurrentLogins.some((response) => response.status !== 200)) {
+    const statuses = concurrentLogins.map((response) => response.status);
+    throw new Error(`Concurrent legacy first-login returned unexpected statuses: ${statuses.join(', ')}`);
+  }
+  for (const response of concurrentLogins) {
+    const data = await response.json();
+    if (!data.token || data.user?.email !== email) throw new Error('Concurrent legacy login returned an unexpected session payload.');
+    await expectStatus(await fetch(`${baseUrl}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${data.token}` },
+    }), 200, 'Concurrent legacy login /api/auth/me');
+  }
 
   await expectStatus(await fetch(`${baseUrl}/api/auth/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(registerBody),
