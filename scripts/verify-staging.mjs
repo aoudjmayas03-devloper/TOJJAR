@@ -137,6 +137,9 @@ try {
   const created = wranglerRun(['d1', 'create', databaseName, '--json']);
   databaseId = parseCreatedDatabaseId(created.stdout);
   if (!databaseId) databaseId = await resolveDatabaseId();
+  if (databaseId === '63b6d0fb-2b6d-4394-9d58-d8bc3d52eeae') {
+    throw new Error('Safety stop: staging D1 resolved to the production database ID.');
+  }
 
   const { response: subdomainResponse, data: subdomainData } = await cfApi(`/accounts/${accountId}/workers/subdomain`);
   if (!subdomainResponse.ok || !subdomainData.result?.subdomain) throw new Error('Cloudflare account has no workers.dev subdomain available for staging.');
