@@ -58,10 +58,9 @@ function parseCreatedDatabaseId(output) {
 }
 async function resolveDatabaseId() {
   const { response, data } = await cfApi(`/accounts/${accountId}/d1/database?name=${encodeURIComponent(databaseName)}`);
-  if (!response.ok || data.success !== true) throw new Error('Unable to resolve newly created staging D1 database.');
+  if (!response.ok || data.success !== true) throw new Error('Unable to resolve staging D1 database.');
   const found = (data.result || []).find((item) => item.name === databaseName);
-  if (!found?.uuid) throw new Error('New staging D1 database was not found after creation.');
-  return found.uuid;
+  return found?.uuid ?? null;
 }
 async function cleanup() {
   const failures = [];
@@ -86,15 +85,17 @@ async function cleanup() {
     if (databaseCreationAttempted) {
       try {
         const id = databaseId ?? await resolveDatabaseId();
-        const check = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
-        if (check.response.status !== 404) {
-          if (!check.response.ok || check.data.success !== true || check.data.result?.name !== databaseName) {
-            throw new Error('D1 identity could not be confirmed; database left untouched.');
+        if (id) {
+          const check = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
+          if (check.response.status !== 404) {
+            if (!check.response.ok || check.data.success !== true || check.data.result?.name !== databaseName) {
+              throw new Error('D1 identity could not be confirmed; database left untouched.');
+            }
+            const removed = await cfApi('/accounts/' + accountId + '/d1/database/' + id, { method: 'DELETE' });
+            if (!removed.response.ok || removed.data.success !== true) throw new Error('D1 delete returned HTTP ' + removed.response.status);
+            const verify = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
+            if (verify.response.status !== 404) throw new Error('D1 database still exists after cleanup.');
           }
-          const removed = await cfApi('/accounts/' + accountId + '/d1/database/' + id, { method: 'DELETE' });
-          if (!removed.response.ok || removed.data.success !== true) throw new Error('D1 delete returned HTTP ' + removed.response.status);
-          const verify = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
-          if (verify.response.status !== 404) throw new Error('D1 database still exists after cleanup.');
         }
       } catch (error) {
         failures.push('D1 cleanup: ' + (error instanceof Error ? error.message : String(error)));
@@ -135,8 +136,8 @@ try {
   await assertDatabaseAbsent();
 
   databaseCreationAttempted = true;
-  const created = wranglerRun(['d1', 'create', databaseName, '--json']);
-  databaseId = parseCreatedDatabaseId(created.stdout);
+  const created = wranglerRun(['d1', 'create', databaseName]);
+  databaseId = parseCreatedDatabaseId(created.stdout + '\\n' + created.stderr);
   if (!databaseId) databaseId = await resolveDatabaseId();
   if (databaseId === '63b6d0fb-2b6d-4394-9d58-d8bc3d52eeae') {
     throw new Error('Safety stop: staging D1 resolved to the production database ID.');
