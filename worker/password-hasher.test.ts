@@ -56,7 +56,7 @@ test('password hasher rejects unsupported PBKDF2 work factors', async () => {
 });
 
 test('password hasher rejects malformed JSON, extra fields, and oversized requests', async () => {
-  assert.equal((await post('{')).status, 500);
+  assert.equal((await post('{')).status, 400);
   assert.equal((await post(JSON.stringify({ action: 'hash', password: 'password', extra: true }))).status, 400);
   assert.equal((await post(JSON.stringify({ action: 'hash', password: 'x'.repeat(129) }))).status, 400);
   assert.equal((await post(' '.repeat(1025))).status, 413);
