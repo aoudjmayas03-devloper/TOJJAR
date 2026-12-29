@@ -17,7 +17,6 @@ migrations_dir = "migrations"
 [vars]
 APP_ORIGIN = "https://tojjar.com"
 
-
 [[durable_objects.bindings]]
 name = "PASSWORD_HASHER"
 class_name = "PasswordHasher"
@@ -25,3 +24,7 @@ class_name = "PasswordHasher"
 [exports.PasswordHasher]
 type = "durable-object"
 storage = "sqlite"
+
+[[routes]]
+pattern = "tojjar.com"
+custom_domain = true
