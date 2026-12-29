@@ -71,40 +71,48 @@ async function verifyWorkerOwnership() {
   return bindings.some((binding) => binding.name === 'STAGING_RUN_ID' && binding.text === ownerMarker);
 }
 async function cleanup() {
+  const failures = [];
   try {
     if (workerDeploymentAttempted) {
       try {
-        const owned = await verifyWorkerOwnership();
-        if (owned) {
+        const { response, data } = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName);
+        if (response.status !== 404) {
+          if (!response.ok) throw new Error('Worker lookup returned HTTP ' + response.status);
+          const bindings = data?.result?.metadata?.bindings ?? data?.result?.bindings ?? [];
+          const owned = bindings.some((binding) => binding.name === 'STAGING_RUN_ID' && binding.text === ownerMarker);
+          if (!owned) throw new Error('Worker exists but this run ownership marker was not confirmed; left untouched.');
           const removed = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName, { method: 'DELETE' });
-          if (!removed.response.ok || removed.data.success !== true) {
-            process.stderr.write('WARNING: owned staging Worker cleanup failed (HTTP ' + removed.response.status + ').\\n');
-          }
-        } else {
-          process.stderr.write('WARNING: staging Worker ownership marker was not confirmed; Worker was left untouched.\\n');
+          if (!removed.response.ok || removed.data.success !== true) throw new Error('Worker delete returned HTTP ' + removed.response.status);
+          const verify = await cfApi('/accounts/' + accountId + '/workers/scripts/' + workerName);
+          if (verify.response.status !== 404) throw new Error('Worker still exists after cleanup.');
         }
       } catch (error) {
-        process.stderr.write('WARNING: staging Worker cleanup could not be verified; resource was left untouched: ' + (error instanceof Error ? error.message : String(error)) + '\\n');
+        failures.push('Worker cleanup: ' + (error instanceof Error ? error.message : String(error)));
       }
     }
     if (databaseCreationAttempted) {
       try {
         const id = databaseId ?? await resolveDatabaseId();
         const check = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
-        if (check.response.ok && check.data.success === true && check.data.result?.name === databaseName) {
-          const removed = await cfApi('/accounts/' + accountId + '/d1/database/' + id, { method: 'DELETE' });
-          if (!removed.response.ok || removed.data.success !== true) {
-            process.stderr.write('WARNING: owned staging D1 cleanup failed (HTTP ' + removed.response.status + ').\\n');
+        if (check.response.status !== 404) {
+          if (!check.response.ok || check.data.success !== true || check.data.result?.name !== databaseName) {
+            throw new Error('D1 identity could not be confirmed; database left untouched.');
           }
-        } else {
-          process.stderr.write('WARNING: staging D1 identity could not be confirmed; database was left untouched.\\n');
+          const removed = await cfApi('/accounts/' + accountId + '/d1/database/' + id, { method: 'DELETE' });
+          if (!removed.response.ok || removed.data.success !== true) throw new Error('D1 delete returned HTTP ' + removed.response.status);
+          const verify = await cfApi('/accounts/' + accountId + '/d1/database/' + id);
+          if (verify.response.status !== 404) throw new Error('D1 database still exists after cleanup.');
         }
       } catch (error) {
-        process.stderr.write('WARNING: staging D1 cleanup could not be verified; database was left untouched: ' + (error instanceof Error ? error.message : String(error)) + '\\n');
+        failures.push('D1 cleanup: ' + (error instanceof Error ? error.message : String(error)));
       }
     }
   } finally {
     await rm(configPath, { force: true });
+  }
+  if (failures.length) {
+    process.stderr.write('STAGING CLEANUP FAILED: ' + failures.join(' | ') + '\\n');
+    process.exitCode = 1;
   }
 }
 async function waitForHealth(url) {
