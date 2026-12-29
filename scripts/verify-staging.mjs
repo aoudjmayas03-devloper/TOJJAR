@@ -126,7 +126,8 @@ async function waitForHealth(url) {
 async function expectStatus(response, expected, label) {
   if (response.status !== expected) {
     const body = await response.text();
-    throw new Error(`${label}: expected HTTP ${expected}, received ${response.status}: ${body.slice(0, 500)}`);
+    const details = { url: response.url, contentType: response.headers.get('content-type'), server: response.headers.get('server'), cfRay: response.headers.get('cf-ray'), location: response.headers.get('location') };
+    throw new Error(`${label}: expected HTTP ${expected}, received ${response.status}; details=${JSON.stringify(details)}; body=${body.slice(0, 300)}`);
   }
   return response;
 }
@@ -192,7 +193,9 @@ STAGING_RUN_ID = "${ownerMarker}"
     throw new Error('Could not enable the staging Worker workers.dev URL (HTTP ' + enabled.response.status + ').');
   }
 
+  process.stdout.write(`STAGING URL: ${deployedUrl}; Worker: ${workerName}; D1: ${databaseName}\n`);
   await waitForHealth(deployedUrl);
+  await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, { method: 'GET', redirect: 'manual' }), 401, 'Staging /api/auth/me without token');
   const testId = randomUUID();
   const email = `qa+${testId}@example.invalid`;
   const password = `Tj-${randomUUID()}-Qa7!`;
@@ -209,7 +212,7 @@ STAGING_RUN_ID = "${ownerMarker}"
   if (!registered.token || registered.user?.email !== email) throw new Error('Staging register returned an unexpected user payload.');
 
   await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, {
-    headers: { Authorization: `Bearer ${registered.token}` },
+    method: 'GET', redirect: 'manual', headers: { Authorization: `Bearer ${registered.token}` },
   }), 200, 'Staging /api/auth/me after register');
 
   const login = await expectStatus(await fetch(`${deployedUrl}/api/auth/login`, {
@@ -219,7 +222,7 @@ STAGING_RUN_ID = "${ownerMarker}"
   if (!loggedIn.token || loggedIn.user?.email !== email) throw new Error('Staging login returned an unexpected user payload.');
 
   await expectStatus(await fetch(`${deployedUrl}/api/auth/me`, {
-    headers: { Authorization: `Bearer ${loggedIn.token}` },
+    method: 'GET', redirect: 'manual', headers: { Authorization: `Bearer ${loggedIn.token}` },
   }), 200, 'Staging /api/auth/me after login');
   await expectStatus(await fetch(`${deployedUrl}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: 'wrong-password-123' }),
