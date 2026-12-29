@@ -1,6 +1,7 @@
 name = "tojjar"
 main = "worker/index.ts"
 compatibility_date = "2026-12-28"
+compatibility_flags = ["nodejs_compat"]
 
 [assets]
 directory = "./dist"
@@ -16,3 +17,12 @@ migrations_dir = "migrations"
 
 [vars]
 APP_ORIGIN = "https://tojjar.com"
+
+
+[[durable_objects.bindings]]
+name = "PASSWORD_HASHER"
+class_name = "PasswordHasher"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PasswordHasher"]
