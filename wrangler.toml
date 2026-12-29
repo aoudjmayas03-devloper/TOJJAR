@@ -1,6 +1,7 @@
 name = "tojjar"
 main = "worker/index.ts"
 compatibility_date = "2026-12-28"
+workers_dev = true
 
 [assets]
 directory = "./dist"
@@ -15,7 +16,7 @@ database_id = "63b6d0fb-2b6d-4394-9d58-d8bc3d52eeae"
 migrations_dir = "migrations"
 
 [vars]
-APP_ORIGIN = "https://tojjar.com"
+APP_ORIGIN = "https://tojjar.aoudjmayas03.workers.dev"
 
 [[durable_objects.bindings]]
 name = "PASSWORD_HASHER"
@@ -24,7 +25,3 @@ class_name = "PasswordHasher"
 [exports.PasswordHasher]
 type = "durable-object"
 storage = "sqlite"
-
-[[routes]]
-pattern = "tojjar.com"
-custom_domain = true
